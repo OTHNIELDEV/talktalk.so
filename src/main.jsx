@@ -9,6 +9,7 @@ import {
   Ban,
   BatteryFull,
   Bell,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -23,6 +24,7 @@ import {
   Flame,
   FlaskConical,
   Gift,
+  Globe,
   Heart,
   Home,
   Images,
@@ -61,6 +63,7 @@ import {
 } from 'lucide-react';
 import { aiInterviewSteps, navItems, photo } from './data';
 import { ttEngine } from './engine/client';
+import { SUPPORTED_LANGUAGES, createTranslator, getLangMeta } from './i18n';
 import './style.css';
 
 const Icons = {
@@ -72,6 +75,7 @@ const Icons = {
   Ban,
   BatteryFull,
   Bell,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -86,6 +90,7 @@ const Icons = {
   Flame,
   FlaskConical,
   Gift,
+  Globe,
   Heart,
   Home,
   Images,
@@ -142,8 +147,18 @@ function normalizeUserId(raw) {
   return raw;
 }
 
+function getInitialSavedLanguage() {
+  try {
+    const saved = localStorage.getItem('ttso_lang');
+    if (saved && SUPPORTED_LANGUAGES.some((l) => l.label === saved)) return saved;
+  } catch {
+    // ignore storage restrictions
+  }
+  return null;
+}
+
 function App() {
-  const [route, setRoute] = useState(() => location.hash.slice(1) || 'home');
+  const [route, setRoute] = useState(() => location.hash.slice(1) || 'inbox');
   const [booting, setBooting] = useState(true);
   const [engineInfo, setEngineInfo] = useState(null);
 
@@ -157,16 +172,16 @@ function App() {
     bio: '늦은 밤 LP 음악과 따뜻한 대화 한 잔을 좋아해요.',
     mood: '차분한 심야 톤'
   });
-  const [settings, setSettings] = useState({
+  const [settings, setSettings] = useState(() => ({
     notifications: true,
     voice: true,
     public: true,
-    translate: false,
+    translate: true,
     font: '보통',
     translation: '자동',
-    language: '한국어',
+    language: getInitialSavedLanguage() || '한국어',
     blindNickname: '가을같은편지'
-  });
+  }));
   const [peopleList, setPeopleList] = useState([]);
   const [likes, setLikes] = useState([]);
   const [blockedIds, setBlockedIds] = useState([]);
@@ -178,6 +193,8 @@ function App() {
   const [activeRoom, setActiveRoom] = useState(null);
   const [activeMessages, setActiveMessages] = useState([]);
   const [translations, setTranslations] = useState({});
+  const [inboxTranslations, setInboxTranslations] = useState({});
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [wingmanOpen, setWingmanOpen] = useState(true);
   const [wingmanTone, setWingmanTone] = useState('soft');
   const [wingmanText, setWingmanText] = useState('');
@@ -233,6 +250,8 @@ function App() {
 
   const unreadCount = rooms.filter((r) => r.unread).length;
   const hasBottomNav = navItems.some((n) => n[0] === view);
+  const langMeta = getLangMeta(settings.language);
+  const t = createTranslator(settings.language);
 
   const showToast = useCallback((text) => setToast(text), []);
 
@@ -248,13 +267,23 @@ function App() {
   const back = useCallback(() => {
     setDrawer(false);
     if (history.state?.talktalk) history.back();
-    else go('home');
+    else go('inbox');
   }, [go]);
 
   // Refresh all core server collections for authenticated user
   const hydrateSession = useCallback(async (sessionPayload) => {
     setMe(sessionPayload.user);
-    setSettings(sessionPayload.settings);
+    const savedLang = getInitialSavedLanguage();
+    let effectiveSettings = sessionPayload.settings;
+    if (savedLang && savedLang !== sessionPayload.settings?.language) {
+      try {
+        const synced = await ttEngine.updateSettings({ language: savedLang, translate: true });
+        if (synced?.settings) effectiveSettings = synced.settings;
+      } catch {
+        effectiveSettings = { ...sessionPayload.settings, language: savedLang, translate: true };
+      }
+    }
+    setSettings(effectiveSettings);
     setLikes(sessionPayload.likes || []);
     setBlockedIds(sessionPayload.blocked || []);
     const [disc, roomRes, todayRes, blkRes] = await Promise.all([
@@ -320,9 +349,10 @@ function App() {
   // Hash navigation listener
   useEffect(() => {
     const onHash = () => {
-      setRoute(location.hash.slice(1) || 'home');
+      setRoute(location.hash.slice(1) || 'inbox');
       setGallery(0);
       setDrawer(false);
+      setLangMenuOpen(false);
       setDraft('');
       setTrustAlert(null);
       setPlayingVoiceId(null);
@@ -331,6 +361,52 @@ function App() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = langMeta.code;
+  }, [langMeta.code]);
+
+  // Translate inbox preview snippets into user's chosen translation language
+  useEffect(() => {
+    if (view !== 'inbox' || !rooms.length) return;
+    if (!settings.translate && langMeta.code === 'ko') return;
+    let alive = true;
+    const targetCode = langMeta.code;
+    const pending = rooms
+      .filter((r) => r.type !== 'blind' && r.lastMessage?.text)
+      .filter((r) => {
+        const key = `${r.id}:${targetCode}:${r.lastMessage.text}`;
+        if (inboxTranslations[key]) return false;
+        const txt = r.lastMessage.text;
+        // Skip translating if message is already clearly in the target language
+        if (targetCode === 'ko' && /[\uAC00-\uD7AF]/.test(txt)) return false;
+        if (targetCode === 'en' && !/[\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFFăâđêôơư]/i.test(txt))
+          return false;
+        return true;
+      });
+    if (!pending.length) return;
+    Promise.all(
+      pending.map((r) => {
+        const key = `${r.id}:${targetCode}:${r.lastMessage.text}`;
+        return ttEngine
+          .translateMessage(r.lastMessage.text, r.partner?.id || undefined, targetCode)
+          .then((res) => [key, res.translated])
+          .catch(() => [key, '']);
+      })
+    ).then((entries) => {
+      if (!alive) return;
+      setInboxTranslations((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of entries) {
+          if (v) next[k] = v;
+        }
+        return next;
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [view, rooms, settings.translate, langMeta.code, inboxTranslations]);
 
   // Load room messages whenever entering #chat/:param
   useEffect(() => {
@@ -388,14 +464,15 @@ function App() {
   useEffect(() => {
     if (view !== 'chat' || !settings.translate || !activeMessages.length) return;
     let alive = true;
-    const missing = activeMessages.filter((m) => !translations[m.id]);
+    const targetCode = langMeta.code;
+    const missing = activeMessages.filter((m) => !translations[`${m.id}:${targetCode}`]);
     if (!missing.length) return;
     Promise.all(
       missing.map((m) =>
         ttEngine
-          .translateMessage(m.text, activeRoom?.partner?.id || undefined)
-          .then((res) => [m.id, res.translated])
-          .catch(() => [m.id, ''])
+          .translateMessage(m.text, activeRoom?.partner?.id || undefined, targetCode)
+          .then((res) => [`${m.id}:${targetCode}`, res.translated])
+          .catch(() => [`${m.id}:${targetCode}`, ''])
       )
     ).then((entries) => {
       if (!alive) return;
@@ -410,7 +487,7 @@ function App() {
     return () => {
       alive = false;
     };
-  }, [view, settings.translate, activeMessages, activeRoom?.partner?.id, translations]);
+  }, [view, settings.translate, activeMessages, activeRoom?.partner?.id, translations, langMeta.code]);
 
   useEffect(() => {
     if (!toast) return;
@@ -431,11 +508,97 @@ function App() {
       if (e.key === 'Escape') {
         setModal(null);
         setDrawer(false);
+        setLangMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
   }, []);
+
+  const selectLanguage = async (langLabel) => {
+    try {
+      localStorage.setItem('ttso_lang', langLabel);
+    } catch {
+      // ignore storage errors
+    }
+    setLangMenuOpen(false);
+    setTranslations({});
+    setInboxTranslations({});
+    setSettings((s) => ({ ...s, language: langLabel, translate: true }));
+    const nextT = createTranslator(langLabel);
+    showToast(nextT.langChangedToast(langLabel));
+    try {
+      const res = await ttEngine.updateSettings({ language: langLabel, translate: true });
+      if (res?.settings) setSettings(res.settings);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const renderLanguageSwitcher = (variant = 'floating') => (
+    <div className={`lang-switcher ${variant}`}>
+      <button
+        type="button"
+        className={`lang-trigger ${langMenuOpen ? 'open' : ''}`}
+        aria-haspopup="menu"
+        aria-expanded={langMenuOpen}
+        aria-label={t.langMenuTitle}
+        onClick={(e) => {
+          e.stopPropagation();
+          setLangMenuOpen((v) => !v);
+        }}
+      >
+        <Icon name="Globe" size={14} />
+        <span>{langMeta.short}</span>
+        {settings.translate && <i className="lang-live-dot" />}
+        <Icon name="ChevronDown" size={12} />
+      </button>
+
+      {langMenuOpen && (
+        <div className="lang-menu" role="menu" onClick={(e) => e.stopPropagation()}>
+          <div className="lang-menu-head">
+            <Icon name="Languages" size={13} />
+            <span>{t.langMenuTitle}</span>
+          </div>
+          <div className="lang-options">
+            {SUPPORTED_LANGUAGES.map((lang) => {
+              const active = settings.language === lang.label;
+              return (
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  key={lang.code}
+                  className={active ? 'active' : ''}
+                  onClick={() => selectLanguage(lang.label)}
+                >
+                  <span className="lang-code-pill">{lang.short}</span>
+                  <span className="lang-native">{lang.native}</span>
+                  {active && <Icon name="Check" size={14} className="lang-check" />}
+                </button>
+              );
+            })}
+          </div>
+          <div className="lang-menu-foot">
+            <div>
+              <strong>{t.autoTranslateLabel}</strong>
+              <small>{settings.translate ? t.autoTranslateOn : t.autoTranslateOff}</small>
+            </div>
+            <button
+              type="button"
+              className={`toggle ${settings.translate ? 'on' : ''}`}
+              role="switch"
+              aria-checked={settings.translate}
+              aria-label={t.autoTranslateLabel}
+              onClick={() => updateSetting('translate', !settings.translate)}
+            >
+              <span />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   // Server-backed Actions
   const toggleLike = async (targetId, e) => {
@@ -720,6 +883,7 @@ function App() {
             <Wordmark />
           </button>
           <div className="header-actions">
+            {renderLanguageSwitcher('inline')}
             {iconButton('Bell', '알림메시지함', () => go('notifications'), '', 18)}
             {iconButton('Search', '회원 검색', () => go('search'), '', 18)}
           </div>
@@ -727,17 +891,17 @@ function App() {
 
         <div className="editorial-tabs sticky-tabs">
           {[
-            ['DISCOVER', '추천회원'],
-            ['JOURNAL', '오늘톡']
-          ].map(([en, ko], i) => (
+            ['DISCOVER', t.tabDiscover],
+            ['JOURNAL', t.tabJournal]
+          ].map(([en, label], i) => (
             <button
               type="button"
-              key={ko}
+              key={en}
               className={homeTab === i ? 'active' : ''}
               onClick={() => setHomeTab(i)}
             >
               <small>{en}</small>
-              <span>{ko}</span>
+              <span>{label}</span>
             </button>
           ))}
         </div>
@@ -1479,53 +1643,98 @@ function App() {
       .filter((r) => !unreadOnly || r.unread)
       .filter((r) => {
         if (!inboxQuery.trim()) return true;
-        const text = `${r.partner?.name || '익명의 상대'} ${r.partner?.region || ''} ${
+        const text = `${r.partner?.name || t.anonymousPartner} ${r.partner?.region || ''} ${
           r.lastMessage?.text || ''
         }`;
         return text.toLowerCase().includes(inboxQuery.toLowerCase());
       });
 
+    const quickMembers = [...peopleList]
+      .sort((a, b) => Number(Boolean(b.isGlobal)) - Number(Boolean(a.isGlobal)) || Number(Boolean(b.online)) - Number(Boolean(a.online)))
+      .slice(0, 7);
+
     return (
       <>
         {random ? (
-          pageHeader('랜덤채팅 리스트')
+          pageHeader(t.randomListTitle)
         ) : (
-          <header className="inbox-header">
-            {iconButton('FlaskConical', '채팅 안내', () =>
-              showUnavailable(
-                'tt.so 실시간 채팅 엔진',
-                '모든 대화는 tt.so 서버 DB에 영속 저장되며, 참여자 인가·양방향 차단·AI Trust Shield가 실시간 적용됩니다.'
-              )
-            )}
-            <h1>대화목록</h1>
-            <button
-              type="button"
-              className={`unread-filter ${unreadOnly ? 'active' : ''}`}
-              onClick={() => setUnreadOnly(!unreadOnly)}
-            >
-              <Icon name={unreadOnly ? 'SquareCheck' : 'Square'} size={13} /> 안읽음
-            </button>
+          <header className="inbox-header chat-main-header">
+            <div className="inbox-brand-title">
+              <Wordmark small />
+              <span className="inbox-sub-tag">{t.chatMainTitle}</span>
+            </div>
+            <div className="header-actions">
+              <button
+                type="button"
+                className={`unread-filter ${unreadOnly ? 'active' : ''}`}
+                onClick={() => setUnreadOnly(!unreadOnly)}
+              >
+                <Icon name={unreadOnly ? 'SquareCheck' : 'Square'} size={13} /> {t.unreadOnly}
+              </button>
+              {renderLanguageSwitcher('inline')}
+            </div>
           </header>
         )}
 
         {!random && (
-          <div className="inbox-search-wrap">
-            <div className="search-box compact">
-              <Icon name="Search" size={16} />
-              <input
-                aria-label="대화 검색"
-                placeholder="대화 상대 또는 메시지 검색"
-                value={inboxQuery}
-                onChange={(e) => setInboxQuery(e.target.value)}
-              />
-              {inboxQuery && iconButton('X', '대화 검색어 지우기', () => setInboxQuery(''), '', 15)}
+          <>
+            <div className="inbox-search-wrap">
+              <div className="search-box compact">
+                <Icon name="Search" size={16} />
+                <input
+                  aria-label={t.searchChatPlaceholder}
+                  placeholder={t.searchChatPlaceholder}
+                  value={inboxQuery}
+                  onChange={(e) => setInboxQuery(e.target.value)}
+                />
+                {inboxQuery && iconButton('X', t.closeLabel, () => setInboxQuery(''), '', 15)}
+              </div>
+              <div className="inbox-status-bar">
+                <span className="inbox-ai-pill">
+                  <Icon name="Languages" size={12} />
+                  {t.aiTranslateActivePill(langMeta.short)}
+                </span>
+                <button type="button" className="inbox-blind-chip" onClick={() => go('blind')}>
+                  <Icon name="Shuffle" size={12} /> {t.quickBlindBtn}
+                </button>
+              </div>
             </div>
-          </div>
+
+            {quickMembers.length > 0 && (
+              <section className="quick-global-section" aria-label={t.quickGlobalTitle}>
+                <div className="quick-global-head">
+                  <span>{t.quickGlobalTitle}</span>
+                  <button type="button" onClick={() => go('home')}>
+                    {t.allLink} <Icon name="ArrowUpRight" size={12} />
+                  </button>
+                </div>
+                <div className="quick-global-strip">
+                  {quickMembers.map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      className="quick-member-chip"
+                      onClick={() => startChat(p)}
+                    >
+                      <span className="quick-avatar-wrap">
+                        <img src={photo(p)} alt={p.name} />
+                        {p.online && <i className="online-dot" />}
+                        {p.isGlobal && <b className="quick-lang-tag">{(p.nativeLang || 'en').toUpperCase()}</b>}
+                      </span>
+                      <span className="quick-member-name">{p.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
         )}
 
         <div className="conversation-list">
           {list.map((r) => {
             const p = r.partner;
+            const trKey = r.lastMessage?.text ? `${r.id}:${langMeta.code}:${r.lastMessage.text}` : '';
+            const translatedPreview = trKey ? inboxTranslations[trKey] : '';
             return (
               <button
                 type="button"
@@ -1542,18 +1751,23 @@ function App() {
                 )}
                 <div className="conv-body">
                   <strong>
-                    {p?.name || '익명의 상대'}
+                    {p?.name || t.anonymousPartner}
                     {r.pinned && <Icon name="Pin" size={12} className="gold-text" />}
                   </strong>
                   <div className="conversation-meta">
-                    <span>{p?.age ? `${p.age}세` : '익명'}</span>
-                    <span>{p?.region || '블라인드챗'}</span>
-                    <small>{p?.activeText || '연결됨'}</small>
+                    <span>{p?.age ? `${p.age}${t.ageSuffix}` : t.blindLabel}</span>
+                    <span>{p?.region || t.blindLabel}</span>
+                    <small>{p?.activeText || t.connectedLabel}</small>
                   </div>
-                  <p>{r.lastMessage?.text || '첫 인사를 건네보세요.'}</p>
+                  <p>{r.lastMessage?.text || t.firstGreetingFallback}</p>
+                  {translatedPreview && (
+                    <span className="conv-translated-preview">
+                      <em>AI {langMeta.short}</em> {translatedPreview}
+                    </span>
+                  )}
                 </div>
                 <aside>
-                  <time>{r.lastMessage?.time || '지금'}</time>
+                  <time>{r.lastMessage?.time || t.nowLabel}</time>
                   {r.unread && <b>{r.unreadCount || 1}</b>}
                 </aside>
               </button>
@@ -1562,7 +1776,7 @@ function App() {
           {!list.length && (
             <Empty
               icon="MessageCircle"
-              text={unreadOnly ? '읽지 않은 대화가 없어요.' : '아직 시작한 대화가 없어요.'}
+              text={unreadOnly ? t.emptyUnread : t.emptyInbox}
             />
           )}
         </div>
@@ -1618,22 +1832,20 @@ function App() {
               <div className="gt-left">
                 <Icon name="Languages" size={14} />
                 <span>
-                  <strong>AI 자동 번역</strong> · {activeRoom.translationContext.viewerLabel} ↔{' '}
+                  <strong>{t.aiAutoTranslateBanner}</strong> · {activeRoom.translationContext.viewerLabel} ↔{' '}
                   {activeRoom.translationContext.partnerLabel}
                 </span>
               </div>
               <select
-                aria-label="내 대화 언어 선택"
+                aria-label={t.langMenuTitle}
                 value={settings.language}
-                onChange={(e) => {
-                  updateSetting('language', e.target.value);
-                  showToast(`내 언어를 ${e.target.value}(으)로 전환해 자동 번역합니다.`);
-                }}
+                onChange={(e) => selectLanguage(e.target.value)}
               >
-                <option>한국어</option>
-                <option>English</option>
-                <option>日本語</option>
-                <option>Tiếng Việt</option>
+                {SUPPORTED_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.label}>
+                    {lang.native}
+                  </option>
+                ))}
               </select>
             </div>
           )}
@@ -1800,12 +2012,15 @@ function App() {
                   <div className="bubble">{m.text}</div>
                   <time>{m.time}</time>
                 </div>
-                {(m.translation?.translated || (settings.translate && translations[m.id])) && (
+                {(m.translation?.translated ||
+                  (settings.translate && translations[`${m.id}:${langMeta.code}`])) && (
                   <div className="ai-translation-box">
                     <span className="lang-pair-tag">
-                      {m.translation?.pair || 'AI 번역'}
+                      {m.translation?.pair || `AI → ${langMeta.short}`}
                     </span>
-                    <span>{m.translation?.translated || translations[m.id]}</span>
+                    <span>
+                      {m.translation?.translated || translations[`${m.id}:${langMeta.code}`]}
+                    </span>
                   </div>
                 )}
               </div>
@@ -1840,7 +2055,7 @@ function App() {
           )}
 
           <p className="local-chat-note">
-            tt.so 엔진 연동 · DB({engineInfo?.dbEngine || 'sqlite'}) 영속 저장
+            {t.engineFooter(engineInfo?.dbEngine || 'sqlite')}
           </p>
         </div>
 
@@ -1848,13 +2063,13 @@ function App() {
           <div className="wingman-bar">
             <div className="wingman-top">
               <span className="wingman-title">
-                <Icon name="Sparkles" size={12} /> AI 윙맨 코치
+                <Icon name="Sparkles" size={12} /> {t.wingmanTitle}
               </span>
               <div className="wingman-tones">
                 {[
-                  ['soft', '부드럽게'],
-                  ['witty', '재치있게'],
-                  ['date', '약속 제안']
+                  ['soft', t.wingmanSoft],
+                  ['witty', t.wingmanWitty],
+                  ['date', t.wingmanDate]
                 ].map(([key, label]) => (
                   <button
                     type="button"
@@ -1869,14 +2084,14 @@ function App() {
               <button
                 type="button"
                 className="wingman-close"
-                aria-label="AI 윙맨 접기"
+                aria-label={t.closeLabel}
                 onClick={() => setWingmanOpen(false)}
               >
                 <Icon name="X" size={13} />
               </button>
             </div>
             <div className="wingman-suggestion">
-              <p>{wingmanLoading ? 'AI 코치가 맥락을 읽고 있어요...' : wingmanText}</p>
+              <p>{wingmanLoading ? t.wingmanLoading : wingmanText}</p>
               <div className="wingman-btns">
                 <button
                   type="button"
@@ -1886,7 +2101,7 @@ function App() {
                     showToast('입력창에 채워 넣었어요.');
                   }}
                 >
-                  다듬기
+                  {t.wingmanUse}
                 </button>
                 <button
                   type="button"
@@ -1897,7 +2112,7 @@ function App() {
                     showToast('AI 추천 답장을 보냈어요 ✦');
                   }}
                 >
-                  보내기
+                  {t.wingmanSend}
                 </button>
               </div>
             </div>
@@ -1911,16 +2126,16 @@ function App() {
           <button
             type="button"
             className={`wingman-toggle-btn ${wingmanOpen ? 'active' : ''}`}
-            aria-label="AI 윙맨 열기"
+            aria-label={t.wingmanTitle}
             onClick={() => setWingmanOpen((v) => !v)}
           >
             <Icon name="Sparkles" size={16} />
           </button>
           <input
-            aria-label="메시지"
+            aria-label={t.chatPlaceholder}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="메시지를 입력하세요 (예: 계좌 입력 시 안심가드 작동)"
+            placeholder={t.chatPlaceholder}
             maxLength={2000}
           />
           <button
@@ -2185,15 +2400,13 @@ function App() {
             <span>언어 설정</span>
             <select
               value={settings.language}
-              onChange={(e) => {
-                updateSetting('language', e.target.value);
-                showToast('언어 선호를 서버에 저장했어요.');
-              }}
+              onChange={(e) => selectLanguage(e.target.value)}
             >
-              <option>한국어</option>
-              <option>English</option>
-              <option>日本語</option>
-              <option>Tiếng Việt</option>
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.label}>
+                  {lang.native}
+                </option>
+              ))}
             </select>
           </label>
           {[
@@ -2617,42 +2830,58 @@ function App() {
   }
 
   const quickShortcuts = [
-    ['home', 'AI 큐레이션'],
-    ['chat/6', '글로벌 자동번역'],
-    ['chat/1', 'AI 윙맨 챗'],
-    ['blind', 'AI 블라인드'],
-    ['signup', 'AI 온보딩'],
-    ['me', '멤버십 패스']
+    ['inbox', t.shortcutInbox],
+    ['chat/6', t.shortcutGlobal],
+    ['home', t.shortcutHome],
+    ['chat/1', t.shortcutWingman],
+    ['blind', t.shortcutBlind],
+    ['signup', t.shortcutOnboarding]
   ];
 
+  const navLabelMap = {
+    inbox: t.navInbox,
+    home: t.navHome,
+    blind: t.navBlind,
+    mine: t.navMine,
+    me: t.navMe
+  };
+
   return (
-    <div className="desktop-shell">
+    <div
+      className="desktop-shell"
+      onClick={() => {
+        if (langMenuOpen) setLangMenuOpen(false);
+      }}
+    >
+      <div className="desktop-top-lang">{renderLanguageSwitcher('floating')}</div>
+
       <aside className="desktop-brand">
-        <span className="desktop-issue">TT.SO · AI + CHAT ENGINE v5.0</span>
+        <span className="desktop-issue">{t.desktopIssue}</span>
         <div className="desktop-logo">
           <Wordmark />
         </div>
         <h2>
-          엔진 위에 세운
+          {t.desktopTitle1}
           <br />
-          프라이빗 AI 라운지.
+          {t.desktopTitle2}
         </h2>
         <p>
-          보안 인증·실시간 채팅·AI Trust Shield·
+          {t.desktopDesc1}
           <br />
-          서버 강제 블라인드 마스킹까지 하나의 엔진으로.
+          {t.desktopDesc2}
         </p>
 
         <div className="desktop-rule" />
-        <span className="desktop-label">LIVE ENGINE STATUS</span>
+        <span className="desktop-label">{t.liveEngineStatus}</span>
         <small>
           DB: <strong>{engineInfo?.dbEngine || 'connecting...'}</strong> · AI:{' '}
-          <strong>{engineInfo?.aiMode || 'contextual'}</strong> · Auth: scrypt + HttpOnly
+          <strong>{engineInfo?.aiMode || 'contextual'}</strong> · Lang:{' '}
+          <strong>{langMeta.short}</strong>
         </small>
 
         <div className="desktop-shortcuts" aria-label="빠른 화면 이동">
           {quickShortcuts.map(([target, label]) => {
-            const active = route === target || (target === 'home' && view === 'home');
+            const active = route === target || (target === 'inbox' && view === 'inbox');
             return (
               <button
                 type="button"
@@ -2669,9 +2898,9 @@ function App() {
         <button
           type="button"
           className="desktop-cta"
-          onClick={() => go(view === 'welcome' ? 'home' : 'welcome')}
+          onClick={() => go(view === 'welcome' ? 'inbox' : 'welcome')}
         >
-          <span>{view === 'welcome' ? '라운지 입장하기' : '웰컴 스크린 보기'}</span>
+          <span>{view === 'welcome' ? t.enterLounge : t.viewWelcome}</span>
           <Icon name="ArrowUpRight" size={15} />
         </button>
       </aside>
@@ -2760,7 +2989,7 @@ function App() {
                   <Icon name={icon} size={19} />
                   {id === 'inbox' && unreadCount > 0 && <b>{unreadCount}</b>}
                 </span>
-                <span>{label}</span>
+                <span>{navLabelMap[id] || label}</span>
               </button>
             ))}
           </nav>

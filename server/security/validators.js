@@ -42,7 +42,7 @@ export const settingsUpdateSchema = z.object({
   translate: z.boolean().optional(),
   font: z.enum(['작게', '보통', '크게']).optional(),
   translation: z.enum(['끄기', '자동', '항상']).optional(),
-  language: z.enum(['한국어', 'English', '日本語', 'Tiếng Việt']).optional(),
+  language: z.enum(['한국어', 'English', '日本語', 'Tiếng Việt', '中文']).optional(),
   blindNickname: z.string().trim().min(1).max(12).optional()
 });
 
@@ -73,8 +73,8 @@ export const wingmanSchema = z.object({
 export const translateSchema = z.object({
   text: z.string().trim().min(1).max(2000),
   partnerId: z.string().max(64).optional(),
-  targetLang: z.enum(['ko', 'en', 'ja', 'vi']).optional(),
-  sourceLang: z.enum(['ko', 'en', 'ja', 'vi', 'auto']).optional()
+  targetLang: z.enum(['ko', 'en', 'ja', 'vi', 'zh']).optional(),
+  sourceLang: z.enum(['ko', 'en', 'ja', 'vi', 'zh', 'auto']).optional()
 });
 
 export const onboardingSchema = z.object({

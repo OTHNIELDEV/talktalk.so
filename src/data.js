@@ -368,9 +368,9 @@ export function translatePreview(text, person) {
 }
 
 export const navItems = [
+  ['inbox', '대화목록', 'MessageCircle'],
   ['home', '추천회원', 'Home'],
   ['blind', '블라인드챗', 'Shuffle'],
   ['mine', '내 목록', 'Heart'],
-  ['inbox', '대화목록', 'MessageCircle'],
   ['me', '내 정보', 'UserRound']
 ];

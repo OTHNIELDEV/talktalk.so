@@ -65,8 +65,11 @@ export const ttEngine = {
   // AI Concierge
   getWingmanReply: (roomId, tone) =>
     request('/ai/wingman', { method: 'POST', body: { roomId, tone } }),
-  translateMessage: (text, partnerId) =>
-    request('/ai/translate', { method: 'POST', body: { text, partnerId } }),
+  translateMessage: (text, partnerId, targetLang) =>
+    request('/ai/translate', {
+      method: 'POST',
+      body: { text, ...(partnerId ? { partnerId } : {}), ...(targetLang ? { targetLang } : {}) }
+    }),
   synthesizeOnboarding: (payload) =>
     request('/ai/onboarding', { method: 'POST', body: payload }),
 

@@ -6,13 +6,15 @@ export const LANG_META = {
   ko: { code: 'KO', label: '한국어' },
   en: { code: 'EN', label: 'English' },
   ja: { code: 'JA', label: '日本語' },
-  vi: { code: 'VI', label: 'Tiếng Việt' }
+  vi: { code: 'VI', label: 'Tiếng Việt' },
+  zh: { code: 'ZH', label: '中文' }
 };
 
 export function languageLabelToCode(label = '한국어') {
   if (label === 'English' || label === 'en') return 'en';
   if (label === '日本語' || label === 'ja') return 'ja';
   if (label === 'Tiếng Việt' || label === 'vi') return 'vi';
+  if (label === '中文' || label === 'zh') return 'zh';
   return 'ko';
 }
 
@@ -21,6 +23,7 @@ export function inferUserNativeLang(user) {
   const region = user.region || '';
   if (region.includes('일본') || region.toLowerCase().includes('japan')) return 'ja';
   if (region.includes('베트남') || region.toLowerCase().includes('vietnam')) return 'vi';
+  if (region.includes('중국') || region.includes('대만') || region.toLowerCase().includes('china')) return 'zh';
   if (region.includes('필리핀') || region.toLowerCase().includes('philippines')) return 'en';
   if (region.includes('미국') || region.includes('영국') || region.includes('호주')) return 'en';
   return 'ko';
@@ -30,6 +33,7 @@ export function detectLanguage(text = '') {
   const s = String(text);
   if (/[\u3040-\u30FF]/.test(s)) return 'ja';
   if (/[\uAC00-\uD7AF]/.test(s)) return 'ko';
+  if (/[\u4E00-\u9FFF]/.test(s)) return 'zh';
   if (/[ăâđêôơưĂÂĐÊÔƠƯàáảãạèéẻẽẹìíỉĩịòóỏõọùúủũụỳýỷỹỵ]/i.test(s)) return 'vi';
   return 'en';
 }
@@ -114,13 +118,78 @@ async function invokeGeminiModel(model, systemPrompt, userPrompt) {
   }
 }
 
+let cachedDiscoveredModel = null;
+
+async function discoverAvailableGeminiModel() {
+  if (cachedDiscoveredModel) return cachedDiscoveredModel;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=50', {
+      headers: { 'x-goog-api-key': config.geminiApiKey },
+      signal: controller.signal
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    const candidates = (json?.models || [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+      .map((m) => String(m.name || '').replace(/^models\//, ''))
+      .filter((name) => name.startsWith('gemini-') && !name.includes('embedding') && !name.includes('tts') && !name.includes('image'));
+
+    const priority = [
+      (n) => /flash-latest/i.test(n),
+      (n) => /gemini-2\.5-flash$/i.test(n),
+      (n) => /gemini-3.*flash/i.test(n),
+      (n) => /gemini-2\.5-flash/i.test(n),
+      (n) => /flash/i.test(n),
+      () => true
+    ];
+    for (const pred of priority) {
+      const hit = candidates.find(pred);
+      if (hit) {
+        cachedDiscoveredModel = hit;
+        return hit;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function callGeminiText(systemPrompt, userPrompt) {
   if (!config.geminiApiKey) return null;
-  const models = [...new Set([config.geminiModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'])];
-  for (const model of models) {
+  const tried = new Set();
+  const initialModels = [
+    ...(cachedDiscoveredModel ? [cachedDiscoveredModel] : []),
+    config.geminiModel,
+    'gemini-flash-latest',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash'
+  ];
+  let sawNotFound = false;
+
+  for (const model of initialModels) {
+    if (!model || tried.has(model)) continue;
+    tried.add(model);
     const result = await invokeGeminiModel(model, systemPrompt, userPrompt);
-    if (result.text) return result.text;
+    if (result.text) {
+      cachedDiscoveredModel = model;
+      return result.text;
+    }
+    if (lastGeminiDiag.httpStatus === 404) sawNotFound = true;
     if (!result.retryable) break;
+  }
+
+  if (sawNotFound) {
+    const discovered = await discoverAvailableGeminiModel();
+    if (discovered && !tried.has(discovered)) {
+      const result = await invokeGeminiModel(discovered, systemPrompt, userPrompt);
+      if (result.text) return result.text;
+    }
   }
   return null;
 }
@@ -353,7 +422,8 @@ export async function translateWithNuance({ text, partner, targetLang = 'ko', so
     ko: `"${safeText.slice(0, 44)}${safeText.length > 44 ? '…' : ''}"의 자연스러운 한국어 뉘앙스 번역`,
     en: `Natural English: "${safeText.slice(0, 44)}${safeText.length > 44 ? '…' : ''}" (warm & polite tone)`,
     ja: `自然な日本語訳：「${safeText.slice(0, 36)}${safeText.length > 36 ? '…' : ''}」（丁寧で温かな口調）`,
-    vi: `Bản dịch tiếng Việt tự nhiên: "${safeText.slice(0, 40)}${safeText.length > 40 ? '…' : ''}" (giọng điệu thân thiện)`
+    vi: `Bản dịch tiếng Việt tự nhiên: "${safeText.slice(0, 40)}${safeText.length > 40 ? '…' : ''}" (giọng điệu thân thiện)`,
+    zh: `自然中文翻译：“${safeText.slice(0, 36)}${safeText.length > 36 ? '…' : ''}”（温暖礼貌的语气）`
   };
 
   return {
