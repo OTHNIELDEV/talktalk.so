@@ -271,7 +271,7 @@ export const people = [
   }
 ];
 
-export const photo = (p) => `/media/profile-${p?.image || 1}.jpg`;
+export const photo = (p) => p?.avatarUrl || `/media/profile-${p?.image || 1}.jpg`;
 
 export const initialChats = people.slice(0, 7).map((p, i) => ({
   id: p.id,

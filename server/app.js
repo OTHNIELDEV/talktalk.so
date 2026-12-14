@@ -18,21 +18,26 @@ import {
 } from './security/middleware.js';
 import {
   accountStatusSchema,
+  avatarUploadSchema,
+  checkoutSchema,
   cleanText,
   directRoomSchema,
   loginSchema,
   messageSchema,
+  moderateUserSchema,
   onboardingSchema,
   passwordChangeSchema,
   profileUpdateSchema,
   reportSchema,
   settingsUpdateSchema,
   signupSchema,
+  telemetryEventSchema,
   todayPostSchema,
   translateSchema,
   verifyEmailConfirmSchema,
   wingmanSchema
 } from './security/validators.js';
+import { sanitizeAvatarDataUrl } from './security/media.js';
 import { analyzeMessageSafety } from './security/pii.js';
 import {
   detectLanguage,
@@ -117,7 +122,11 @@ export function createExpressApp(repo, { getWsHub } = {}) {
 
   app.use(securityHeaders);
   app.use(strictCors);
-  app.use(express.json({ limit: '32kb' }));
+  const standardJson = express.json({ limit: '32kb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/media/avatar') return next();
+    return standardJson(req, res, next);
+  });
 
   const generalLimiter = createRateLimiter({ windowMs: 60_000, max: 300, keyPrefix: 'gen' });
   const authLimiter = createRateLimiter({ windowMs: 60_000, max: 30, keyPrefix: 'auth' });
@@ -241,19 +250,27 @@ export function createExpressApp(repo, { getWsHub } = {}) {
         privacyAcceptedAt: now,
         marketingOptIn: Boolean(data.marketingOptIn)
       });
-      const token = await issueSession(res, user, { req });
+      let finalUser = user;
+      let referralBonus = null;
+      if (data.referralCode) {
+        referralBonus = await repo.applyReferralBonus(user.id, data.referralCode);
+        if (referralBonus) {
+          finalUser = await repo.findUserById(user.id);
+        }
+      }
+      const token = await issueSession(res, finalUser, { req });
       await repo.logAudit({
-        userId: user.id,
+        userId: finalUser.id,
         eventType: 'auth_signup',
         severity: 'info',
-        meta: { countryCode, preferredLanguage, hasEmail: Boolean(normalizedEmail) }
+        meta: { countryCode, preferredLanguage, hasEmail: Boolean(normalizedEmail), referralApplied: Boolean(referralBonus) }
       });
       const [settings, likes, blocked] = await Promise.all([
-        repo.getSettings(user.id),
-        repo.listLikeIds(user.id),
-        repo.listBlockedIds(user.id)
+        repo.getSettings(finalUser.id),
+        repo.listLikeIds(finalUser.id),
+        repo.listBlockedIds(finalUser.id)
       ]);
-      res.status(201).json({ user, settings, likes, blocked, token });
+      res.status(201).json({ user: finalUser, settings, likes, blocked, token, referralBonus });
     } catch (err) {
       next(err);
     }
@@ -1076,6 +1093,205 @@ export function createExpressApp(repo, { getWsHub } = {}) {
         .sort((a, b) => b.matchScore - a.matchScore)
         .slice(0, 3);
       res.json({ synthesized, user, topMatches });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ============================================================
+  // Phase 2: Privacy-First Avatar Upload (Magic Bytes + EXIF Strip)
+  // ============================================================
+  app.post('/api/media/avatar', express.json({ limit: '2.5mb' }), requireAuth, msgLimiter, async (req, res, next) => {
+    try {
+      const data = validate(avatarUploadSchema, req, res);
+      if (!data) return;
+      const sanitized = sanitizeAvatarDataUrl(data.dataUrl);
+      if (!sanitized.ok) {
+        res.status(400).json({ error: sanitized.error, code: 'INVALID_IMAGE' });
+        return;
+      }
+      const user = await repo.updateAvatarUrl(req.user.id, sanitized.dataUrl);
+      await repo.logAudit({
+        userId: req.user.id,
+        eventType: 'avatar_uploaded',
+        severity: 'info',
+        meta: { mime: sanitized.mime, bytes: sanitized.bytes, exifStripped: true }
+      });
+      res.json({ ok: true, user, exifStripped: true, bytes: sanitized.bytes });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ============================================================
+  // Phase 4: Global Billing, Orders & Referral System
+  // ============================================================
+  const BILLING_CATALOG = {
+    pin_1650: { amount: 5500, currency: 'KRW', pinsGranted: 1650, tierGranted: null, name: '1,650 PIN' },
+    pin_3300: { amount: 11000, currency: 'KRW', pinsGranted: 3300, tierGranted: null, name: '3,300 PIN (+40%)' },
+    pin_6600: { amount: 22000, currency: 'KRW', pinsGranted: 6600, tierGranted: null, name: '6,600 PIN (+60%)' },
+    lounge_plus_monthly: {
+      amount: 14900,
+      currency: 'KRW',
+      pinsGranted: 1000,
+      tierGranted: 'lounge_plus',
+      name: 'LOUNGE+ Monthly Pass'
+    },
+    vip_monthly: {
+      amount: 29900,
+      currency: 'KRW',
+      pinsGranted: 3000,
+      tierGranted: 'vip',
+      name: 'VIP Editorial Pass'
+    }
+  };
+
+  app.get('/api/billing/orders', requireAuth, async (req, res, next) => {
+    try {
+      const orders = await repo.listUserOrders(req.user.id);
+      res.json({
+        orders,
+        pinBalance: req.user.pinBalance,
+        membershipTier: req.user.membershipTier,
+        providers: {
+          stripeConfigured: Boolean(config.stripeSecretKey),
+          tossConfigured: Boolean(config.tossSecretKey)
+        }
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/billing/checkout', requireAuth, authLimiter, async (req, res, next) => {
+    try {
+      const data = validate(checkoutSchema, req, res);
+      if (!data) return;
+      const item = BILLING_CATALOG[data.planCode];
+      const requestedProvider = data.provider || (config.stripeSecretKey ? 'stripe' : 'sandbox');
+
+      // Live Stripe Checkout Session when STRIPE_SECRET_KEY is configured
+      if (requestedProvider === 'stripe' && config.stripeSecretKey) {
+        const params = new URLSearchParams();
+        params.set('mode', 'payment');
+        params.set('success_url', `${req.headers.origin || 'https://talktalk.so'}/#store?paid=1`);
+        params.set('cancel_url', `${req.headers.origin || 'https://talktalk.so'}/#store?cancel=1`);
+        params.set('line_items[0][quantity]', '1');
+        params.set('line_items[0][price_data][currency]', item.currency.toLowerCase());
+        params.set('line_items[0][price_data][unit_amount]', String(item.amount));
+        params.set('line_items[0][price_data][product_data][name]', `talktalk.so ${item.name}`);
+        params.set('metadata[userId]', req.user.id);
+        params.set('metadata[planCode]', data.planCode);
+        const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${config.stripeSecretKey}`,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: params.toString()
+        });
+        if (stripeRes.ok) {
+          const session = await stripeRes.json();
+          res.json({ ok: true, mode: 'stripe', checkoutUrl: session.url, sessionId: session.id });
+          return;
+        }
+      }
+
+      // Sandbox / Launch Preview verified order persistence
+      const result = await repo.createOrderAndGrant({
+        userId: req.user.id,
+        provider: 'sandbox',
+        planCode: data.planCode,
+        amount: item.amount,
+        currency: item.currency,
+        pinsGranted: item.pinsGranted,
+        tierGranted: item.tierGranted,
+        externalRef: `sbx_${Date.now().toString(36)}`
+      });
+      res.status(201).json({ ok: true, mode: 'sandbox', ...result });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/referral', requireAuth, async (req, res, next) => {
+    try {
+      const count = await repo.countReferrals(req.user.id);
+      const code = req.user.referralCode || `TT-${req.user.handle.slice(0, 8).toUpperCase()}`;
+      res.json({
+        referralCode: code,
+        referralCount: count,
+        bonusPerInvite: 500,
+        inviteUrl: `https://talktalk.so/?ref=${encodeURIComponent(code)}#signup`
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Privacy-safe funnel & client error telemetry
+  app.post('/api/telemetry/event', msgLimiter, async (req, res, next) => {
+    try {
+      const data = validate(telemetryEventSchema, req, res);
+      if (!data) return;
+      await repo.logAudit({
+        userId: req.user?.id || null,
+        eventType: `telemetry_${data.eventType}`,
+        severity: data.eventType === 'client_error' ? 'warn' : 'info',
+        meta: data.meta || {}
+      });
+      res.status(202).json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ============================================================
+  // Phase 3: Admin Moderation & Observability Backoffice
+  // ============================================================
+  function requireAdmin(req, res, next) {
+    if (req.user?.role !== 'admin') {
+      res.status(403).json({ error: '관리자 권한이 필요합니다.', code: 'ADMIN_ONLY' });
+      return;
+    }
+    next();
+  }
+
+  app.get('/api/admin/overview', requireAuth, requireAdmin, async (req, res, next) => {
+    try {
+      const overview = await repo.getAdminOverview();
+      res.json({
+        ...overview,
+        health: {
+          dbEngine: repo.engineType,
+          aiMode: getAiMode(),
+          aiStatus: getAiDiagnostics(),
+          resendConfigured: Boolean(config.resendApiKey),
+          stripeConfigured: Boolean(config.stripeSecretKey),
+          tossConfigured: Boolean(config.tossSecretKey)
+        }
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/admin/users/:userId/moderate', requireAuth, requireAdmin, async (req, res, next) => {
+    try {
+      const data = validate(moderateUserSchema, req, res);
+      if (!data) return;
+      const target = await repo.moderateUser(req.params.userId, data.action);
+      if (!target) {
+        res.status(404).json({ error: '대상 회원을 찾을 수 없습니다.' });
+        return;
+      }
+      await repo.logAudit({
+        userId: req.user.id,
+        eventType: `admin_${data.action}`,
+        severity: 'warn',
+        meta: { targetUserId: req.params.userId }
+      });
+      res.json({ ok: true, user: target });
     } catch (err) {
       next(err);
     }

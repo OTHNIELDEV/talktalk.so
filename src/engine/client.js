@@ -1,7 +1,9 @@
 // talktalk.so (tt.so) Frontend Client Engine SDK
 // Encapsulates all REST API calls + Authenticated WebSocket / Realtime subscription
 
-const API_BASE = '/api';
+const RAW_ORIGIN = (import.meta.env?.VITE_API_ORIGIN || '').replace(/\/+$/, '');
+const IS_NATIVE_REMOTE = Boolean(RAW_ORIGIN);
+const API_BASE = RAW_ORIGIN ? `${RAW_ORIGIN}/api` : '/api';
 const TAB_TOKEN_KEY = 'ttso_tab_token';
 
 function getTabToken() {
@@ -49,18 +51,20 @@ export const ttEngine = {
   me: () => request('/auth/me'),
   demoLogin: async (persona = 'male', { tabScoped = false } = {}) => {
     const res = await request('/auth/demo', { method: 'POST', body: { persona, tabScoped } });
-    if (tabScoped && res?.token) setTabToken(res.token);
-    else if (!tabScoped) setTabToken('');
+    if ((tabScoped || IS_NATIVE_REMOTE) && res?.token) setTabToken(res.token);
+    else if (!tabScoped && !IS_NATIVE_REMOTE) setTabToken('');
     return res;
   },
   signup: async (payload) => {
     const res = await request('/auth/signup', { method: 'POST', body: payload });
-    setTabToken('');
+    if (IS_NATIVE_REMOTE && res?.token) setTabToken(res.token);
+    else setTabToken('');
     return res;
   },
   login: async (payload) => {
     const res = await request('/auth/login', { method: 'POST', body: payload });
-    setTabToken('');
+    if (IS_NATIVE_REMOTE && res?.token) setTabToken(res.token);
+    else setTabToken('');
     return res;
   },
   logout: async () => {
@@ -84,6 +88,18 @@ export const ttEngine = {
     request(`/account/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
   revokeOtherSessions: () => request('/account/sessions/revoke-others', { method: 'POST' }),
   updateAccountStatus: (payload) => request('/account/status', { method: 'POST', body: payload }),
+
+  // Launch Phase 2-4: Avatar Upload, Billing, Referral, Telemetry, Admin
+  uploadAvatar: (dataUrl) => request('/media/avatar', { method: 'POST', body: { dataUrl } }),
+  getBillingOrders: () => request('/billing/orders'),
+  checkoutPlan: (planCode, provider) =>
+    request('/billing/checkout', { method: 'POST', body: { planCode, ...(provider ? { provider } : {}) } }),
+  getReferral: () => request('/referral'),
+  logTelemetry: (eventType, meta = {}) =>
+    request('/telemetry/event', { method: 'POST', body: { eventType, meta } }).catch(() => {}),
+  getAdminOverview: () => request('/admin/overview'),
+  moderateUser: (userId, action) =>
+    request(`/admin/users/${encodeURIComponent(userId)}/moderate`, { method: 'POST', body: { action } }),
 
   // Discovery & Today Journal
   getDiscovery: () => request('/discovery'),

@@ -21,6 +21,13 @@ function mapUser(row) {
     termsAcceptedAt: row.terms_accepted_at || null,
     privacyAcceptedAt: row.privacy_accepted_at || null,
     marketingOptIn: Boolean(row.marketing_opt_in),
+    avatarUrl: row.avatar_url || null,
+    role: row.role || 'member',
+    pinBalance: Number.isFinite(row.pin_balance) ? row.pin_balance : 200,
+    referralCode:
+      row.referral_code ||
+      `TT-${String(row.handle || 'USER').replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).toUpperCase()}`,
+    referredBy: row.referred_by || null,
     region: row.region,
     distance: row.distance || '2.5km',
     bio: row.bio || '',
@@ -366,6 +373,7 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
         terms_accepted_at: termsAcceptedAt || now,
         privacy_accepted_at: privacyAcceptedAt || now,
         marketing_opt_in: Boolean(marketingOptIn),
+        referral_code: `TT-${String(handle || 'USER').replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).toUpperCase()}`,
         region,
         bio,
         mood,
@@ -529,6 +537,153 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
         .eq('user_id', userId)
         .neq('token_hash', keepTokenHash)
         .is('revoked_at', null);
+    },
+
+    async updateAvatarUrl(userId, avatarUrl) {
+      await sb.from('tt_users').update({ avatar_url: avatarUrl }).eq('id', userId);
+      return this.findUserById(userId);
+    },
+
+    async applyReferralBonus(newUserId, referralCode) {
+      if (!referralCode) return null;
+      const code = String(referralCode).trim().toUpperCase();
+      const { data: inviter } = await sb
+        .from('tt_users')
+        .select('id, pin_balance')
+        .ilike('referral_code', code)
+        .neq('id', newUserId)
+        .eq('account_status', 'active')
+        .maybeSingle();
+      if (!inviter) return null;
+      const newUser = await this.findUserById(newUserId);
+      await sb
+        .from('tt_users')
+        .update({ pin_balance: (inviter.pin_balance || 200) + 500 })
+        .eq('id', inviter.id);
+      await sb
+        .from('tt_users')
+        .update({ pin_balance: (newUser?.pinBalance || 200) + 500, referred_by: inviter.id })
+        .eq('id', newUserId);
+      return { inviterId: inviter.id, bonusPins: 500 };
+    },
+
+    async countReferrals(userId) {
+      const { count } = await sb
+        .from('tt_users')
+        .select('id', { count: 'exact', head: true })
+        .eq('referred_by', userId);
+      return count || 0;
+    },
+
+    async createOrderAndGrant({ userId, provider = 'sandbox', planCode, amount, currency = 'KRW', pinsGranted = 0, tierGranted = null, externalRef = null }) {
+      const id = randomId('ord-');
+      const now = new Date().toISOString();
+      const orderMeta = { orderId: id, provider, planCode, amount, currency, pinsGranted, tierGranted, status: 'paid', externalRef };
+      // Persist order cleanly in tt_security_audit_logs (works through bridge & direct) + tt_orders when direct
+      await this.logAudit({ userId, eventType: 'billing_order', severity: 'info', meta: orderMeta });
+      if (!useBridge) {
+        await sb.from('tt_orders').insert({
+          id,
+          user_id: userId,
+          provider,
+          plan_code: planCode,
+          amount,
+          currency,
+          pins_granted: pinsGranted,
+          tier_granted: tierGranted,
+          status: 'paid',
+          external_ref: externalRef
+        });
+      }
+      const current = await this.findUserById(userId);
+      const patch = {};
+      if (pinsGranted > 0) patch.pin_balance = (current?.pinBalance || 200) + pinsGranted;
+      if (tierGranted) patch.membership_tier = tierGranted;
+      if (Object.keys(patch).length) {
+        await sb.from('tt_users').update(patch).eq('id', userId);
+      }
+      const user = await this.findUserById(userId);
+      return {
+        order: { id, userId, provider, planCode, amount, currency, pinsGranted, tierGranted, status: 'paid', externalRef, createdAt: now },
+        user
+      };
+    },
+
+    async listUserOrders(userId) {
+      const { data } = await sb
+        .from('tt_security_audit_logs')
+        .select('id, meta_json, created_at')
+        .eq('user_id', userId)
+        .eq('event_type', 'billing_order')
+        .order('created_at', { ascending: false })
+        .limit(20);
+      return (data || []).map((r) => ({
+        id: r.meta_json?.orderId || r.id,
+        provider: r.meta_json?.provider || 'sandbox',
+        planCode: r.meta_json?.planCode || 'pin_1650',
+        amount: r.meta_json?.amount || 0,
+        currency: r.meta_json?.currency || 'KRW',
+        pinsGranted: r.meta_json?.pinsGranted || 0,
+        tierGranted: r.meta_json?.tierGranted || null,
+        status: r.meta_json?.status || 'paid',
+        createdAt: r.created_at
+      }));
+    },
+
+    async getAdminOverview() {
+      const [
+        { data: usersRaw },
+        { count: totalRooms },
+        { count: totalMessages },
+        { count: flaggedMessages },
+        { data: reportsRaw },
+        { count: totalOrders },
+        auditLogs
+      ] = await Promise.all([
+        sb.from('tt_users').select('*').order('created_at', { ascending: false }).limit(50),
+        sb.from('tt_rooms').select('id', { count: 'exact', head: true }),
+        sb.from('tt_messages').select('id', { count: 'exact', head: true }),
+        sb.from('tt_messages').select('id', { count: 'exact', head: true }).not('risk_category', 'is', null),
+        sb.from('tt_reports').select('*').order('created_at', { ascending: false }).limit(20),
+        sb.from('tt_security_audit_logs').select('id', { count: 'exact', head: true }).eq('event_type', 'billing_order'),
+        this.getAuditLogs(25)
+      ]);
+      const users = (usersRaw || []).map(mapUser);
+      const nameById = new Map(users.map((u) => [u.id, u.name]));
+      const counts = {
+        totalUsers: users.length,
+        realUsers: users.filter((u) => !u.isPersona).length,
+        verifiedUsers: users.filter((u) => u.emailVerified).length,
+        dormantOrDeleted: users.filter((u) => u.accountStatus !== 'active').length,
+        totalRooms: totalRooms || 0,
+        totalMessages: totalMessages || 0,
+        flaggedMessages: flaggedMessages || 0,
+        totalReports: (reportsRaw || []).length,
+        totalOrders: totalOrders || 0
+      };
+      const reports = (reportsRaw || []).map((r) => ({
+        id: r.id,
+        reporterId: r.reporter_id,
+        reporterName: nameById.get(r.reporter_id) || r.reporter_id,
+        targetId: r.target_id,
+        targetName: nameById.get(r.target_id) || r.target_id,
+        reason: r.reason,
+        createdAt: r.created_at
+      }));
+      return { counts, users, reports, auditLogs };
+    },
+
+    async moderateUser(targetUserId, action) {
+      if (action === 'suspend') return this.setAccountStatus(targetUserId, 'dormant');
+      if (action === 'restore') return this.setAccountStatus(targetUserId, 'active');
+      if (action === 'grant_lounge_plus') {
+        await sb.from('tt_users').update({ membership_tier: 'lounge_plus' }).eq('id', targetUserId);
+      } else if (action === 'grant_vip') {
+        await sb.from('tt_users').update({ membership_tier: 'vip' }).eq('id', targetUserId);
+      } else if (action === 'verify_email') {
+        await sb.from('tt_users').update({ email_verified: true }).eq('id', targetUserId);
+      }
+      return this.findUserById(targetUserId);
     },
 
     async findActiveSessionByTokenHash(tokenHash) {

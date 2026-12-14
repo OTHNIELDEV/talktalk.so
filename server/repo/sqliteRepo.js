@@ -31,6 +31,11 @@ function mapUser(row) {
     termsAcceptedAt: row.terms_accepted_at || null,
     privacyAcceptedAt: row.privacy_accepted_at || null,
     marketingOptIn: Boolean(row.marketing_opt_in),
+    avatarUrl: row.avatar_url || null,
+    role: row.role || 'member',
+    pinBalance: Number.isFinite(row.pin_balance) ? row.pin_balance : 200,
+    referralCode: row.referral_code || `TT-${String(row.handle || 'USER').replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).toUpperCase()}`,
+    referredBy: row.referred_by || null,
     region: row.region,
     distance: row.distance || '2.5km',
     bio: row.bio || '',
@@ -108,6 +113,11 @@ export function createSqliteRepo(dbPath = ':memory:') {
       terms_accepted_at TEXT,
       privacy_accepted_at TEXT,
       marketing_opt_in INTEGER NOT NULL DEFAULT 0,
+      avatar_url TEXT,
+      role TEXT NOT NULL DEFAULT 'member',
+      pin_balance INTEGER NOT NULL DEFAULT 200,
+      referral_code TEXT,
+      referred_by TEXT,
       region TEXT NOT NULL,
       distance TEXT DEFAULT '2.5km',
       bio TEXT DEFAULT '',
@@ -215,6 +225,20 @@ export function createSqliteRepo(dbPath = ':memory:') {
       meta_json TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS tt_orders (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL DEFAULT 'sandbox',
+      plan_code TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'KRW',
+      pins_granted INTEGER NOT NULL DEFAULT 0,
+      tier_granted TEXT,
+      status TEXT NOT NULL DEFAULT 'paid',
+      external_ref TEXT,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe migration for pre-existing local sqlite files
@@ -233,6 +257,11 @@ export function createSqliteRepo(dbPath = ':memory:') {
     'ALTER TABLE tt_users ADD COLUMN terms_accepted_at TEXT;',
     'ALTER TABLE tt_users ADD COLUMN privacy_accepted_at TEXT;',
     'ALTER TABLE tt_users ADD COLUMN marketing_opt_in INTEGER NOT NULL DEFAULT 0;',
+    'ALTER TABLE tt_users ADD COLUMN avatar_url TEXT;',
+    "ALTER TABLE tt_users ADD COLUMN role TEXT NOT NULL DEFAULT 'member';",
+    'ALTER TABLE tt_users ADD COLUMN pin_balance INTEGER NOT NULL DEFAULT 200;',
+    'ALTER TABLE tt_users ADD COLUMN referral_code TEXT;',
+    'ALTER TABLE tt_users ADD COLUMN referred_by TEXT;',
     "ALTER TABLE tt_sessions ADD COLUMN device_label TEXT NOT NULL DEFAULT 'Web Browser';"
   ];
   for (const stmt of alterStmts) {
@@ -326,7 +355,7 @@ export function createSqliteRepo(dbPath = ':memory:') {
       '방금 접속',
       now
     );
-    db.prepare("UPDATE tt_users SET gender = 'male', image_idx = CASE WHEN image_idx = 0 THEN 11 ELSE image_idx END WHERE id = 'u-demo'").run();
+    db.prepare("UPDATE tt_users SET gender = 'male', role = 'admin', pin_balance = 4928, referral_code = 'TT-MINJUN', image_idx = CASE WHEN image_idx = 0 THEN 11 ELSE image_idx END WHERE id = 'u-demo'").run();
     db.prepare('INSERT OR IGNORE INTO tt_user_settings (user_id, translate) VALUES (?, 1)').run(demoId);
 
     // Female Demo Account: talktalk_her / demo1234!
@@ -357,6 +386,7 @@ export function createSqliteRepo(dbPath = ':memory:') {
       '방금 접속',
       now
     );
+    db.prepare("UPDATE tt_users SET role = 'admin', pin_balance = 4928, referral_code = 'TT-SEOA' WHERE id = 'u-female'").run();
     db.prepare('INSERT OR IGNORE INTO tt_user_settings (user_id, translate, blind_nickname) VALUES (?, 1, ?)').run(
       femaleDemoId,
       '달빛편지'
@@ -647,6 +677,116 @@ export function createSqliteRepo(dbPath = ':memory:') {
       db.prepare(
         'UPDATE tt_sessions SET revoked_at = ? WHERE user_id = ? AND token_hash != ? AND revoked_at IS NULL'
       ).run(new Date().toISOString(), userId, keepTokenHash);
+    },
+
+    async updateAvatarUrl(userId, avatarUrl) {
+      db.prepare('UPDATE tt_users SET avatar_url = ? WHERE id = ?').run(avatarUrl, userId);
+      return this.findUserById(userId);
+    },
+
+    async applyReferralBonus(newUserId, referralCode) {
+      if (!referralCode) return null;
+      const code = String(referralCode).trim().toUpperCase();
+      const inviter = db
+        .prepare("SELECT id, pin_balance FROM tt_users WHERE UPPER(referral_code) = ? AND id != ? AND account_status = 'active'")
+        .get(code, newUserId);
+      if (!inviter) return null;
+      db.prepare('UPDATE tt_users SET pin_balance = COALESCE(pin_balance, 200) + 500 WHERE id = ?').run(inviter.id);
+      db.prepare('UPDATE tt_users SET pin_balance = COALESCE(pin_balance, 200) + 500, referred_by = ? WHERE id = ?').run(
+        inviter.id,
+        newUserId
+      );
+      return { inviterId: inviter.id, bonusPins: 500 };
+    },
+
+    async countReferrals(userId) {
+      const row = db.prepare('SELECT COUNT(*) AS c FROM tt_users WHERE referred_by = ?').get(userId);
+      return row?.c || 0;
+    },
+
+    async createOrderAndGrant({ userId, provider = 'sandbox', planCode, amount, currency = 'KRW', pinsGranted = 0, tierGranted = null, externalRef = null }) {
+      const id = randomId('ord-');
+      const now = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO tt_orders (id, user_id, provider, plan_code, amount, currency, pins_granted, tier_granted, status, external_ref, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?)`
+      ).run(id, userId, provider, planCode, amount, currency, pinsGranted, tierGranted, externalRef, now);
+      if (pinsGranted > 0) {
+        db.prepare('UPDATE tt_users SET pin_balance = COALESCE(pin_balance, 200) + ? WHERE id = ?').run(pinsGranted, userId);
+      }
+      if (tierGranted) {
+        db.prepare('UPDATE tt_users SET membership_tier = ? WHERE id = ?').run(tierGranted, userId);
+      }
+      const user = await this.findUserById(userId);
+      return {
+        order: { id, userId, provider, planCode, amount, currency, pinsGranted, tierGranted, status: 'paid', externalRef, createdAt: now },
+        user
+      };
+    },
+
+    async listUserOrders(userId) {
+      return db
+        .prepare('SELECT * FROM tt_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 20')
+        .all(userId)
+        .map((r) => ({
+          id: r.id,
+          provider: r.provider,
+          planCode: r.plan_code,
+          amount: r.amount,
+          currency: r.currency,
+          pinsGranted: r.pins_granted,
+          tierGranted: r.tier_granted,
+          status: r.status,
+          createdAt: r.created_at
+        }));
+    },
+
+    async getAdminOverview() {
+      const users = db.prepare('SELECT * FROM tt_users ORDER BY created_at DESC LIMIT 50').all().map(mapUser);
+      const counts = {
+        totalUsers: db.prepare('SELECT COUNT(*) AS c FROM tt_users').get().c,
+        realUsers: db.prepare('SELECT COUNT(*) AS c FROM tt_users WHERE is_persona = 0').get().c,
+        verifiedUsers: db.prepare('SELECT COUNT(*) AS c FROM tt_users WHERE email_verified = 1').get().c,
+        dormantOrDeleted: db.prepare("SELECT COUNT(*) AS c FROM tt_users WHERE account_status != 'active'").get().c,
+        totalRooms: db.prepare('SELECT COUNT(*) AS c FROM tt_rooms').get().c,
+        totalMessages: db.prepare('SELECT COUNT(*) AS c FROM tt_messages').get().c,
+        flaggedMessages: db.prepare('SELECT COUNT(*) AS c FROM tt_messages WHERE risk_category IS NOT NULL').get().c,
+        totalReports: db.prepare('SELECT COUNT(*) AS c FROM tt_reports').get().c,
+        totalOrders: db.prepare('SELECT COUNT(*) AS c FROM tt_orders').get().c
+      };
+      const reports = db
+        .prepare(
+          `SELECT r.*, u1.name AS reporter_name, u2.name AS target_name
+           FROM tt_reports r
+           LEFT JOIN tt_users u1 ON u1.id = r.reporter_id
+           LEFT JOIN tt_users u2 ON u2.id = r.target_id
+           ORDER BY r.created_at DESC LIMIT 20`
+        )
+        .all()
+        .map((r) => ({
+          id: r.id,
+          reporterId: r.reporter_id,
+          reporterName: r.reporter_name || r.reporter_id,
+          targetId: r.target_id,
+          targetName: r.target_name || r.target_id,
+          reason: r.reason,
+          createdAt: r.created_at
+        }));
+      const auditLogs = await this.getAuditLogs(25);
+      return { counts, users, reports, auditLogs };
+    },
+
+    async moderateUser(targetUserId, action) {
+      if (action === 'suspend') return this.setAccountStatus(targetUserId, 'dormant');
+      if (action === 'restore') return this.setAccountStatus(targetUserId, 'active');
+      if (action === 'grant_lounge_plus') {
+        db.prepare("UPDATE tt_users SET membership_tier = 'lounge_plus' WHERE id = ?").run(targetUserId);
+      } else if (action === 'grant_vip') {
+        db.prepare("UPDATE tt_users SET membership_tier = 'vip' WHERE id = ?").run(targetUserId);
+      } else if (action === 'verify_email') {
+        db.prepare('UPDATE tt_users SET email_verified = 1 WHERE id = ?').run(targetUserId);
+      }
+      return this.findUserById(targetUserId);
     },
 
     async findActiveSessionByTokenHash(tokenHash) {

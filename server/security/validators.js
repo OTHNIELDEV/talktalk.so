@@ -60,7 +60,8 @@ export const signupSchema = z.object({
   mood: z.string().max(40).optional(),
   termsAccepted: z.boolean().optional(),
   privacyAccepted: z.boolean().optional(),
-  marketingOptIn: z.boolean().optional()
+  marketingOptIn: z.boolean().optional(),
+  referralCode: z.string().trim().max(24).optional()
 });
 
 export const loginSchema = z
@@ -104,6 +105,24 @@ export const passwordChangeSchema = z.object({
 export const accountStatusSchema = z.object({
   action: z.enum(['dormant', 'delete']),
   password: z.string().min(6, '본인 확인을 위해 비밀번호를 입력해주세요.').max(128)
+});
+
+export const avatarUploadSchema = z.object({
+  dataUrl: z.string().min(32).max(2_200_000)
+});
+
+export const checkoutSchema = z.object({
+  planCode: z.enum(['pin_1650', 'pin_3300', 'pin_6600', 'lounge_plus_monthly', 'vip_monthly']),
+  provider: z.enum(['sandbox', 'stripe', 'toss']).optional()
+});
+
+export const moderateUserSchema = z.object({
+  action: z.enum(['suspend', 'restore', 'grant_lounge_plus', 'grant_vip', 'verify_email'])
+});
+
+export const telemetryEventSchema = z.object({
+  eventType: z.enum(['client_error', 'signup_complete', 'first_message', 'upgrade_started', 'pwa_installed']),
+  meta: z.record(z.string(), z.union([z.string().max(120), z.number(), z.boolean()])).optional()
 });
 
 export const settingsUpdateSchema = z.object({

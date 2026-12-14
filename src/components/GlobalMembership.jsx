@@ -63,6 +63,9 @@ export function GlobalAuth({
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [referralCode, setReferralCode] = useState(
+    () => new URLSearchParams(window.location.search).get('ref') || ''
+  );
 
   // AI Taste Onboarding fields
   const [pick1, setPick1] = useState(null);
@@ -297,7 +300,8 @@ export function GlobalAuth({
                     birthYear: Number(birthYear),
                     termsAccepted,
                     privacyAccepted,
-                    marketingOptIn
+                    marketingOptIn,
+                    ...(referralCode.trim() ? { referralCode: referralCode.trim() } : {})
                   })
                 : await ttEngine.login({ identifier: identifier.trim(), password });
 
@@ -520,6 +524,24 @@ export function GlobalAuth({
                 />
                 <span>{t.marketingOptional}</span>
               </label>
+              <div className="legal-quick-links">
+                <button type="button" className="inline-link" onClick={() => go('legal/terms')}>
+                  이용약관 보기
+                </button>
+                <button type="button" className="inline-link" onClick={() => go('legal/privacy')}>
+                  개인정보처리방침
+                </button>
+                <button type="button" className="inline-link" onClick={() => go('legal/youth')}>
+                  청소년보호정책
+                </button>
+              </div>
+              <input
+                aria-label="초대 리퍼럴 코드 (선택)"
+                value={referralCode}
+                onChange={(e) => setReferralCode(e.target.value)}
+                placeholder="초대 코드 (선택 · 입력 시 양측 +500 PIN)"
+                maxLength={24}
+              />
             </div>
           )}
 

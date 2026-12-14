@@ -11,7 +11,8 @@ const ALLOWED_TABLES = new Set([
   "tt_reports",
   "tt_today_posts",
   "tt_user_settings",
-  "tt_security_audit_logs"
+  "tt_security_audit_logs",
+  "tt_orders"
 ]);
 
 async function sha256Hex(input: string): Promise<string> {
@@ -67,8 +68,35 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const tablePath = url.pathname.slice(idx + marker.length).replace(/^\/+/, "");
-  const tableName = tablePath.split("/")[0];
+  const subPath = url.pathname.slice(idx + marker.length).replace(/^\/+/, "");
+
+  // Restricted avatar storage upload route: /ttso-db/_storage/tt-avatars/<filename>
+  if (subPath.startsWith("_storage/tt-avatars/")) {
+    const filename = subPath.slice("_storage/tt-avatars/".length);
+    if (!/^[a-zA-Z0-9._-]{3,80}\.(jpg|png|webp)$/.test(filename) || req.method !== "POST") {
+      return new Response(JSON.stringify({ error: "Invalid storage request" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" }
+      });
+    }
+    const contentType = req.headers.get("content-type") || "image/jpeg";
+    const upstreamRes = await fetch(`${supabaseUrl}/storage/v1/object/tt-avatars/${filename}`, {
+      method: "POST",
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        "Content-Type": contentType,
+        "x-upsert": "true"
+      },
+      body: await req.arrayBuffer()
+    });
+    return new Response(upstreamRes.body, {
+      status: upstreamRes.status,
+      headers: { "Content-Type": upstreamRes.headers.get("content-type") || "application/json" }
+    });
+  }
+
+  const tableName = subPath.split("/")[0];
   if (!ALLOWED_TABLES.has(tableName)) {
     return new Response(JSON.stringify({ error: "Table not allowed" }), {
       status: 403,
@@ -84,7 +112,7 @@ Deno.serve(async (req: Request) => {
   forwardHeaders.set("apikey", serviceKey);
   forwardHeaders.set("Authorization", `Bearer ${serviceKey}`);
 
-  const upstreamUrl = `${supabaseUrl}/rest/v1/${tablePath}${url.search}`;
+  const upstreamUrl = `${supabaseUrl}/rest/v1/${subPath}${url.search}`;
   const upstreamRes = await fetch(upstreamUrl, {
     method: req.method,
     headers: forwardHeaders,

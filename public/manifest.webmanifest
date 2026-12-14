@@ -1,0 +1,19 @@
+{
+  "name": "talktalk.so — Global AI Private Chat Lounge",
+  "short_name": "talktalk.so",
+  "description": "Borderless private AI chat lounge with real-time 5-language auto-translation, AI Wingman coach, and AI Trust Shield.",
+  "start_url": "/#inbox",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#faf9f7",
+  "theme_color": "#d41c3a",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

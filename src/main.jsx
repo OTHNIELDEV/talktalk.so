@@ -65,6 +65,7 @@ import { aiInterviewSteps, navItems, photo } from './data';
 import { ttEngine } from './engine/client';
 import { SUPPORTED_LANGUAGES, createTranslator, getLangMeta } from './i18n';
 import { AccountCenter, GlobalAuth } from './components/GlobalMembership';
+import { AdminBackoffice, AvatarUploader, LegalView } from './components/LaunchSuites';
 import './style.css';
 
 const Icons = {
@@ -2344,12 +2345,10 @@ function App() {
   function MeView() {
     const conciergeItems = [
       ['ShieldCheck', t.accountCenterTitle, 'account', me.emailVerified ? t.emailVerifiedBadge : t.emailUnverifiedBadge],
+      ...(me.role === 'admin' ? [['Menu', '운영자 모더레이션 · KPI', 'admin', 'ADMIN']] : []),
       ['Globe', t.globalSignupTab, 'signup', '16+ Countries'],
-      ['CircleParking', '무료Pin충전', 'missions', '미션 혜택'],
-      ['Ticket', '내 쿠폰', 'coupons', '0장'],
-      ['Images', '구매한 앨범', 'albums', '보관함'],
-      ['Archive', '콘텐츠보관함', 'storage', ''],
-      ['Gift', '친구초대', 'invite', '2000P'],
+      ['CircleParking', '스토어 · LOUNGE+ 패스', 'store', `${(me.pinBalance ?? 200).toLocaleString()}P`],
+      ['Gift', '친구초대 리퍼럴', 'invite', '+500P'],
       ['CircleHelp', '고객센터', 'support', ''],
       ['Settings', t.settingsTitle, 'settings', '']
     ];
@@ -2375,7 +2374,11 @@ function App() {
             </div>
             <div className="member-pass-id">
               <div className="pass-avatar">
-                <Icon name="UserRound" size={28} />
+                {me.avatarUrl ? (
+                  <img src={me.avatarUrl} alt={me.name} />
+                ) : (
+                  <Icon name="UserRound" size={28} />
+                )}
               </div>
               <div>
                 <h2 className="me-name-row">
@@ -2392,16 +2395,16 @@ function App() {
             </div>
             <div className="member-pass-stats">
               <div>
-                <small>RANK</small>
-                <strong>999+</strong>
+                <small>TIER</small>
+                <strong>{(me.membershipTier || 'free').toUpperCase()}</strong>
               </div>
               <button type="button" onClick={() => go('store')}>
                 <small>PIN</small>
-                <strong>4,928</strong>
+                <strong>{(me.pinBalance ?? 200).toLocaleString()}</strong>
               </button>
-              <button type="button" onClick={() => go('stars')}>
-                <small>STAR</small>
-                <strong>0</strong>
+              <button type="button" onClick={() => go('invite')}>
+                <small>REFERRAL</small>
+                <strong>{me.referralCode || 'TT-SO'}</strong>
               </button>
             </div>
           </div>
@@ -2444,6 +2447,17 @@ function App() {
             <Wordmark className="mini-mark" /> (tt.so) · Engine Connected
             <br />
             DB: {engineInfo?.dbEngine || 'sqlite'} · AI: {engineInfo?.aiMode || 'local-contextual'}
+            <div className="legal-quick-links">
+              <button type="button" className="text-button" onClick={() => go('legal/terms')}>
+                이용약관
+              </button>
+              <button type="button" className="text-button" onClick={() => go('legal/privacy')}>
+                개인정보처리방침
+              </button>
+              <button type="button" className="text-button" onClick={() => go('legal/youth')}>
+                청소년보호
+              </button>
+            </div>
           </div>
         </div>
       </>
@@ -2562,57 +2576,70 @@ function App() {
 
   function StoreView() {
     const isStars = view === 'stars';
-    const items = [
-      [1650, '5,500', 0],
-      [3300, '11,000', 40],
-      [9900, '33,000', 280],
-      [16500, '55,000', 800],
-      [33000, '110,000', 2500],
-      [90000, '300,000', 7700]
+    const plans = [
+      { code: 'lounge_plus_monthly', title: 'LOUNGE+ 월간 패스', sub: 'AI 윙맨 무제한 · 1,000 PIN 즉시 지급', price: '14,900', badge: 'POPULAR', tier: true },
+      { code: 'vip_monthly', title: 'VIP 에디토리얼 패스', sub: '우선 매칭 · 3,000 PIN + VIP 배지', price: '29,900', badge: 'VIP', tier: true },
+      { code: 'pin_1650', title: '1,650 PIN', sub: '프로필 더보기·상세검색 즉시 사용', price: '5,500', badge: '' },
+      { code: 'pin_3300', title: '3,300 PIN', sub: '+40% 보너스 포함', price: '11,000', badge: 'HOT' },
+      { code: 'pin_6600', title: '6,600 PIN', sub: '+60% 보너스 포함', price: '22,000', badge: 'BEST' }
     ];
+
+    const runCheckout = async (plan) => {
+      try {
+        const res = await ttEngine.checkoutPlan(plan.code);
+        if (res.checkoutUrl) {
+          window.open(res.checkoutUrl, '_blank', 'noopener');
+          return;
+        }
+        if (res.user) setMe(res.user);
+        ttEngine.logTelemetry('upgrade_started', { planCode: plan.code, mode: res.mode });
+        showToast(`✦ ${plan.title} 결제(샌드박스)가 완료되어 DB에 즉시 반영되었어요!`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
 
     return (
       <>
-        {pageHeader(isStars ? '별 구매' : '스토어', <small className="balance-pill">Ⓟ 4,928</small>)}
+        {pageHeader(
+          isStars ? '별 구매' : '글로벌 멤버십 · 스토어',
+          <small className="balance-pill">Ⓟ {(me.pinBalance ?? 200).toLocaleString()}</small>
+        )}
         <div className="store-content">
           <button
             type="button"
             className="pass-banner"
-            onClick={() => setModal({ type: 'pass', title: '서칭 패스' })}
+            onClick={() => runCheckout(plans[0])}
           >
             <Icon name="BadgeCheck" size={20} className="gold-text" />
             <span>
-              <strong>서칭 패스 &amp; AI 컨시어지 플러스</strong>
-              <small>AI 윙맨 무제한 · 감성 번역 · 핀 차감 없이 프로필 더 보기</small>
+              <strong>현재 등급: {(me.membershipTier || 'free').toUpperCase()} · LOUNGE+ 업그레이드</strong>
+              <small>Stripe / Toss 결제 연동 준비 완료 · 샌드박스 즉시 테스트 가능</small>
             </span>
             <Icon name="ChevronRight" size={16} />
           </button>
 
-          {items.map(([amount, price, bonus], i) => (
+          {plans.map((plan) => (
             <button
               type="button"
-              key={amount}
-              className={`price-row ${i === 2 || i === 5 ? 'featured' : ''}`}
-              onClick={() =>
-                showUnavailable(
-                  '결제 미연결',
-                  `${amount.toLocaleString()} ${isStars ? '별' : 'Pin'} · ₩${price}. 실제 결제는 발생하지 않습니다.`
-                )
-              }
+              key={plan.code}
+              className={`price-row ${plan.tier || plan.badge === 'BEST' ? 'featured' : ''}`}
+              onClick={() => runCheckout(plan)}
             >
-              <span className={`coin ${isStars ? 'star-coin' : ''}`}>{isStars ? '★' : 'P'}</span>
+              <span className={`coin ${plan.tier ? 'star-coin' : ''}`}>{plan.tier ? '✦' : 'P'}</span>
               <span className="price-info">
                 <strong>
-                  {amount.toLocaleString()}
-                  {i === 2 && <b className="hot-label">HOT</b>}
-                  {i === 5 && <b className="best-label">BEST</b>}
+                  {plan.title}
+                  {plan.badge && <b className={plan.badge === 'BEST' ? 'best-label' : 'hot-label'}>{plan.badge}</b>}
                 </strong>
-                {bonus > 0 && <small>+{bonus.toLocaleString()}P Bonus</small>}
+                <small>{plan.sub}</small>
               </span>
-              <span className="price">₩{price}</span>
+              <span className="price">₩{plan.price}</span>
             </button>
           ))}
-          <p className="demo-caption">화면 체험용 요금 안내입니다. 실제 결제는 지원하지 않습니다.</p>
+          <p className="demo-caption">
+            Stripe/Toss 키 미등록 상태에서는 런칭 샌드박스 결제로 DB 잔액·등급이 즉시 테스트 반영됩니다.
+          </p>
         </div>
       </>
     );
@@ -3079,6 +3106,10 @@ function App() {
                   }}
                 />
               )
+            : view === 'admin'
+            ? <AdminBackoffice {...{ me, pageHeader, showToast, go }} />
+            : view === 'legal'
+            ? <LegalView {...{ docType: param || 'terms', pageHeader, go }} />
             : view === 'welcome'
             ? WelcomeView()
             : ['login', 'signup', 'recover'].includes(view)
@@ -3185,6 +3216,9 @@ function EditProfile({ me, setMe, showToast, go, pageHeader }) {
   return (
     <>
       {pageHeader('프로필 편집')}
+      <div className="edit-avatar-wrap">
+        <AvatarUploader me={me} setMe={setMe} showToast={showToast} />
+      </div>
       <form
         className="edit-form"
         onSubmit={async (e) => {

@@ -489,4 +489,87 @@ describe('tt.so Security, Auth, AI & Real-time Chat Engine', () => {
     });
     assert.equal(loginAfterDelete.status, 401);
   });
+
+  it('10. Avatar EXIF stripping, magic-byte validation, referral bonus & billing checkout', async () => {
+    // Signup with valid referral code TT-MINJUN
+    const invited = await api('/api/auth/signup', {
+      method: 'POST',
+      body: {
+        handle: 'ref_user_jp',
+        email: 'ref.jp@example.com',
+        password: 'Password123!',
+        countryCode: 'JP',
+        language: '日本語',
+        birthYear: 1996,
+        referralCode: 'TT-MINJUN',
+        termsAccepted: true,
+        privacyAccepted: true
+      }
+    });
+    assert.equal(invited.status, 201);
+    assert.equal(invited.json.referralBonus.bonusPins, 500);
+    assert.equal(invited.json.user.pinBalance, 700); // 200 default + 500 bonus
+
+    // Fake JPEG (bad magic bytes) MUST be rejected
+    const badImg = await api('/api/media/avatar', {
+      method: 'POST',
+      token: invited.json.token,
+      body: { dataUrl: `data:image/jpeg;base64,${Buffer.from('not-a-jpeg').toString('base64')}` }
+    });
+    assert.equal(badImg.status, 400);
+
+    // Valid JPEG containing EXIF APP1 (0xFFE1) payload -> EXIF MUST be stripped
+    const exifPayload = Buffer.from('Exif\0\0GPS_LAT_37.5665', 'ascii');
+    const app1Len = Buffer.alloc(2);
+    app1Len.writeUInt16BE(exifPayload.length + 2, 0);
+    const fakeJpegWithExif = Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0xff, 0xe1]),
+      app1Len,
+      exifPayload,
+      Buffer.from([0xff, 0xda, 0x00, 0x02, 0x00, 0xff, 0xd9])
+    ]);
+    const okImg = await api('/api/media/avatar', {
+      method: 'POST',
+      token: invited.json.token,
+      body: { dataUrl: `data:image/jpeg;base64,${fakeJpegWithExif.toString('base64')}` }
+    });
+    assert.equal(okImg.status, 200);
+    assert.equal(okImg.json.exifStripped, true);
+    const decodedOut = Buffer.from(okImg.json.user.avatarUrl.split(',')[1], 'base64').toString('ascii');
+    assert.equal(decodedOut.includes('GPS_LAT'), false);
+
+    // Sandbox billing checkout upgrades tier and adds PINs
+    const paid = await api('/api/billing/checkout', {
+      method: 'POST',
+      token: invited.json.token,
+      body: { planCode: 'lounge_plus_monthly' }
+    });
+    assert.equal(paid.status, 201);
+    assert.equal(paid.json.user.membershipTier, 'lounge_plus');
+    assert.equal(paid.json.user.pinBalance, 1700);
+  });
+
+  it('11. Admin Backoffice RBAC enforcement & moderation actions', async () => {
+    // Non-admin member MUST receive 403 ADMIN_ONLY
+    const regular = await api('/api/auth/signup', {
+      method: 'POST',
+      body: { handle: 'regular_member', password: 'Password123!' }
+    });
+    const forbidden = await api('/api/admin/overview', { token: regular.json.token });
+    assert.equal(forbidden.status, 403);
+
+    // Admin account (u-demo) can inspect overview & moderate user
+    const admin = await api('/api/auth/demo', { method: 'POST', body: { persona: 'male' } });
+    const overview = await api('/api/admin/overview', { token: admin.json.token });
+    assert.equal(overview.status, 200);
+    assert.ok(overview.json.counts.totalUsers >= 18);
+
+    const mod = await api(`/api/admin/users/${regular.json.user.id}/moderate`, {
+      method: 'POST',
+      token: admin.json.token,
+      body: { action: 'grant_lounge_plus' }
+    });
+    assert.equal(mod.status, 200);
+    assert.equal(mod.json.user.membershipTier, 'lounge_plus');
+  });
 });
