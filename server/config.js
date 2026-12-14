@@ -19,6 +19,7 @@ export const config = {
   geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
   supabaseUrl: process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '',
   supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+  bridgeSecret: process.env.TT_BRIDGE_SECRET || '',
   sqlitePath: process.env.TT_SQLITE_PATH || 'server/data/ttso.db',
   allowedOrigins: (process.env.ALLOWED_ORIGINS || '')
     .split(',')

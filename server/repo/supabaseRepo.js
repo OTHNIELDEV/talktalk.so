@@ -55,9 +55,31 @@ function mapSettings(row) {
   };
 }
 
-export function createSupabaseRepo(supabaseUrl, serviceRoleKey) {
-  const sb = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false }
+export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '') {
+  const baseUrl = supabaseUrl.replace(/\/+$/, '');
+  const useBridge = !serviceRoleKey && Boolean(bridgeSecret);
+
+  const customFetch = useBridge
+    ? (input, init = {}) => {
+        const rawUrl = typeof input === 'string' ? input : input.url;
+        const parsed = new URL(rawUrl);
+        const restPrefix = '/rest/v1/';
+        if (!parsed.pathname.startsWith(restPrefix)) {
+          throw new Error('Bridge only allows /rest/v1/* endpoints');
+        }
+        const subPath = parsed.pathname.slice(restPrefix.length);
+        const target = `${baseUrl}/functions/v1/ttso-db/${subPath}${parsed.search}`;
+        const headers = new Headers(init.headers || {});
+        headers.delete('authorization');
+        headers.delete('apikey');
+        headers.set('x-tt-bridge-key', bridgeSecret);
+        return fetch(target, { ...init, headers });
+      }
+    : undefined;
+
+  const sb = createClient(baseUrl, serviceRoleKey || 'bridge-placeholder-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: customFetch ? { fetch: customFetch } : undefined
   });
 
   let seeded = false;

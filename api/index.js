@@ -8,9 +8,12 @@ let cachedApp = null;
 
 function getApp() {
   if (!cachedApp) {
+    const hasSupabase = Boolean(
+      process.env.SUPABASE_URL &&
+        (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.TT_BRIDGE_SECRET)
+    );
     const repo = createRepo({
-      sqlitePath:
-        process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY ? undefined : ':memory:'
+      sqlitePath: hasSupabase ? undefined : ':memory:'
     });
     cachedApp = createExpressApp(repo);
   }
