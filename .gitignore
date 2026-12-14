@@ -7,3 +7,4 @@ dist
 server/data
 img
 .env*
+ios/build/

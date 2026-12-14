@@ -47,24 +47,21 @@ async function request(path, { method = 'GET', body } = {}) {
 export const ttEngine = {
   health: () => request('/health'),
 
-  // Auth & Session
+  // Auth & Session (also syncs per-tab Bearer token for instant iOS WKWebView & multi-tab isolation)
   me: () => request('/auth/me'),
   demoLogin: async (persona = 'male', { tabScoped = false } = {}) => {
     const res = await request('/auth/demo', { method: 'POST', body: { persona, tabScoped } });
-    if ((tabScoped || IS_NATIVE_REMOTE) && res?.token) setTabToken(res.token);
-    else if (!tabScoped && !IS_NATIVE_REMOTE) setTabToken('');
+    if (res?.token) setTabToken(res.token);
     return res;
   },
   signup: async (payload) => {
     const res = await request('/auth/signup', { method: 'POST', body: payload });
-    if (IS_NATIVE_REMOTE && res?.token) setTabToken(res.token);
-    else setTabToken('');
+    if (res?.token) setTabToken(res.token);
     return res;
   },
   login: async (payload) => {
     const res = await request('/auth/login', { method: 'POST', body: payload });
-    if (IS_NATIVE_REMOTE && res?.token) setTabToken(res.token);
-    else setTabToken('');
+    if (res?.token) setTabToken(res.token);
     return res;
   },
   logout: async () => {
