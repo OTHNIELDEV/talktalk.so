@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TalkTalk" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/splash_crimson</item>
+        <item name="android:statusBarColor">@color/gallery_white</item>
+        <item name="android:navigationBarColor">@color/gallery_white</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <color name="gallery_white">#FAF9F7</color>
+    <color name="splash_crimson">#C81736</color>
+</resources>
