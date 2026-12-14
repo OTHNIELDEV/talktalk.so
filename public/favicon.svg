@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="16" fill="#d41c3a"/>
+  <text x="11" y="42" font-family="Georgia, serif" font-style="italic" font-weight="700" font-size="28" fill="#ffffff">tt</text>
+  <circle cx="38" cy="40" r="2.8" fill="#ffffff"/>
+  <text x="42" y="42" font-family="Georgia, serif" font-weight="700" font-size="14" fill="#ffffff" opacity="0.92">so</text>
+</svg>

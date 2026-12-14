@@ -1,0 +1,757 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { hashPassword, randomId } from '../security/crypto.js';
+import { SEED_PERSONAS } from '../seedData.js';
+
+function safeJson(str, fallback) {
+  try {
+    return JSON.parse(str);
+  } catch {
+    return fallback;
+  }
+}
+
+function mapUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    handle: row.handle,
+    name: row.name,
+    age: row.age,
+    region: row.region,
+    distance: row.distance || '2.5km',
+    bio: row.bio || '',
+    mood: row.mood || '차분한 심야 톤',
+    purpose: row.purpose || '데이트',
+    tags: safeJson(row.tags_json, []),
+    interests: safeJson(row.interests_json, []),
+    image: row.image_idx || 0,
+    voiceDuration: row.voice_duration || null,
+    voiceMood: row.voice_mood || '따뜻한 카페 톤',
+    hello: row.hello_text || '안녕하세요! 반가워요.',
+    helloTranslated: row.hello_translated || '',
+    todayCaption: row.today_caption || '',
+    aiReplies: safeJson(row.ai_replies_json, {}),
+    isPersona: Boolean(row.is_persona),
+    online: Boolean(row.online),
+    activeText: row.active_text || '방금 접속',
+    createdAt: row.created_at
+  };
+}
+
+function mapSettings(row) {
+  if (!row) {
+    return {
+      notifications: true,
+      voice: true,
+      public: true,
+      translate: false,
+      font: '보통',
+      translation: '자동',
+      language: '한국어',
+      blindNickname: '가을같은편지'
+    };
+  }
+  return {
+    notifications: Boolean(row.notifications),
+    voice: Boolean(row.voice),
+    public: Boolean(row.is_public),
+    translate: Boolean(row.translate),
+    font: row.font || '보통',
+    translation: row.translation_mode || '자동',
+    language: row.language || '한국어',
+    blindNickname: row.blind_nickname || '가을같은편지'
+  };
+}
+
+export function createSqliteRepo(dbPath = ':memory:') {
+  if (dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA foreign_keys = ON;');
+  if (dbPath !== ':memory:') {
+    db.exec('PRAGMA journal_mode = WAL;');
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tt_users (
+      id TEXT PRIMARY KEY,
+      handle TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      name TEXT NOT NULL,
+      age INTEGER NOT NULL,
+      region TEXT NOT NULL,
+      distance TEXT DEFAULT '2.5km',
+      bio TEXT DEFAULT '',
+      mood TEXT DEFAULT '차분한 심야 톤',
+      purpose TEXT DEFAULT '데이트',
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      interests_json TEXT NOT NULL DEFAULT '[]',
+      image_idx INTEGER NOT NULL DEFAULT 0,
+      voice_duration TEXT,
+      voice_mood TEXT DEFAULT '따뜻한 카페 톤',
+      hello_text TEXT DEFAULT '',
+      hello_translated TEXT DEFAULT '',
+      today_caption TEXT DEFAULT '',
+      ai_replies_json TEXT NOT NULL DEFAULT '{}',
+      is_persona INTEGER NOT NULL DEFAULT 0,
+      online INTEGER NOT NULL DEFAULT 1,
+      active_text TEXT DEFAULT '방금 접속',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tt_sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      revoked_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tt_rooms (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL CHECK (type IN ('direct', 'blind')),
+      mystery_user_id TEXT REFERENCES tt_users(id) ON DELETE SET NULL,
+      host_step INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tt_room_members (
+      room_id TEXT NOT NULL REFERENCES tt_rooms(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      unread_count INTEGER NOT NULL DEFAULT 0,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      joined_at TEXT NOT NULL,
+      PRIMARY KEY (room_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS tt_messages (
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL REFERENCES tt_rooms(id) ON DELETE CASCADE,
+      sender_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      risk_category TEXT,
+      risk_severity TEXT,
+      risk_keyword TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tt_likes (
+      user_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      target_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, target_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS tt_blocks (
+      blocker_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      blocked_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (blocker_id, blocked_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS tt_reports (
+      id TEXT PRIMARY KEY,
+      reporter_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      target_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      reason TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tt_today_posts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tt_user_settings (
+      user_id TEXT PRIMARY KEY REFERENCES tt_users(id) ON DELETE CASCADE,
+      notifications INTEGER NOT NULL DEFAULT 1,
+      voice INTEGER NOT NULL DEFAULT 1,
+      is_public INTEGER NOT NULL DEFAULT 1,
+      translate INTEGER NOT NULL DEFAULT 0,
+      font TEXT NOT NULL DEFAULT '보통',
+      translation_mode TEXT NOT NULL DEFAULT '자동',
+      language TEXT NOT NULL DEFAULT '한국어',
+      blind_nickname TEXT NOT NULL DEFAULT '가을같은편지'
+    );
+
+    CREATE TABLE IF NOT EXISTS tt_security_audit_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      event_type TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'info',
+      meta_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+  `);
+
+  function seedIfEmpty() {
+    const countRow = db.prepare('SELECT COUNT(*) AS c FROM tt_users').get();
+    if (countRow.c > 0) return;
+
+    const now = new Date().toISOString();
+    const personaPass = hashPassword(randomId('persona-lock-'));
+    const insertUser = db.prepare(`
+      INSERT INTO tt_users (
+        id, handle, password_hash, name, age, region, distance, bio, mood, purpose,
+        tags_json, interests_json, image_idx, voice_duration, voice_mood, hello_text,
+        hello_translated, today_caption, ai_replies_json, is_persona, online, active_text, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    for (const p of SEED_PERSONAS) {
+      insertUser.run(
+        p.id,
+        p.handle,
+        personaPass,
+        p.name,
+        p.age,
+        p.region,
+        p.distance,
+        p.bio,
+        p.mood,
+        p.purpose,
+        JSON.stringify(p.tags),
+        JSON.stringify(p.interests),
+        p.imageIdx,
+        p.voiceDuration,
+        p.voiceMood,
+        p.helloText,
+        p.helloTranslated,
+        p.todayCaption,
+        JSON.stringify(p.aiReplies),
+        1,
+        p.online ? 1 : 0,
+        p.activeText,
+        now
+      );
+    }
+
+    // Create default demo member account: talktalk_so / demo1234!
+    const demoId = 'u-demo';
+    insertUser.run(
+      demoId,
+      'talktalk_so',
+      hashPassword('demo1234!'),
+      '오늘의 나',
+      28,
+      '서울특별시 성동구',
+      '0km',
+      '늦은 밤 LP 음악과 따뜻한 대화 한 잔을 좋아해요.',
+      '차분한 심야 톤',
+      '데이트',
+      JSON.stringify(['한국어', '음악']),
+      JSON.stringify(['카페투어', 'LP음악', '전시회']),
+      0,
+      null,
+      '차분한 심야 톤',
+      '안녕하세요!',
+      '',
+      '',
+      JSON.stringify({}),
+      0,
+      1,
+      '방금 접속',
+      now
+    );
+
+    db.prepare('INSERT INTO tt_user_settings (user_id) VALUES (?)').run(demoId);
+
+    // Seed default likes & sample rooms for demo user
+    const insertLike = db.prepare(
+      'INSERT OR IGNORE INTO tt_likes (user_id, target_id, created_at) VALUES (?, ?, ?)'
+    );
+    for (const target of ['p-2', 'p-4', 'p-9', 'p-10']) {
+      insertLike.run(demoId, target, now);
+    }
+
+    const insertRoom = db.prepare(
+      'INSERT INTO tt_rooms (id, type, mystery_user_id, host_step, created_at) VALUES (?, ?, ?, ?, ?)'
+    );
+    const insertMember = db.prepare(
+      'INSERT INTO tt_room_members (room_id, user_id, unread_count, pinned, joined_at) VALUES (?, ?, ?, ?, ?)'
+    );
+    const insertMsg = db.prepare(
+      'INSERT INTO tt_messages (id, room_id, sender_id, body, risk_category, risk_severity, risk_keyword, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+
+    for (let i = 0; i < 6; i++) {
+      const p = SEED_PERSONAS[i];
+      const roomId = `r-demo-${p.id}`;
+      insertRoom.run(roomId, 'direct', null, 0, now);
+      insertMember.run(roomId, demoId, i === 0 || i === 2 ? 1 : 0, 0, now);
+      insertMember.run(roomId, p.id, 0, 0, now);
+      insertMsg.run(randomId('m-'), roomId, p.id, p.helloText, null, null, null, now);
+    }
+  }
+
+  seedIfEmpty();
+
+  return {
+    engineType: 'sqlite',
+    close() {
+      db.close();
+    },
+
+    async logAudit({ userId = null, eventType, severity = 'info', meta = {} }) {
+      db.prepare(
+        'INSERT INTO tt_security_audit_logs (id, user_id, event_type, severity, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(randomId('aud-'), userId, eventType, severity, JSON.stringify(meta), new Date().toISOString());
+    },
+
+    async getAuditLogs(limit = 50) {
+      return db
+        .prepare('SELECT * FROM tt_security_audit_logs ORDER BY created_at DESC LIMIT ?')
+        .all(limit)
+        .map((r) => ({ ...r, meta: safeJson(r.meta_json, {}) }));
+    },
+
+    async findUserByHandle(handle) {
+      const row = db.prepare('SELECT * FROM tt_users WHERE LOWER(handle) = LOWER(?)').get(handle);
+      if (!row) return null;
+      return { ...mapUser(row), passwordHash: row.password_hash };
+    },
+
+    async findUserById(id) {
+      return mapUser(db.prepare('SELECT * FROM tt_users WHERE id = ?').get(id));
+    },
+
+    async createUser({ handle, passwordHash, name, age = 27, region = '서울특별시 성동구', bio = '', mood = '차분한 심야 톤' }) {
+      const id = randomId('u-');
+      const now = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO tt_users (
+          id, handle, password_hash, name, age, region, bio, mood, is_persona, online, active_text, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, '방금 접속', ?)
+      `).run(id, handle, passwordHash, name || handle, age, region, bio, mood, now);
+      db.prepare('INSERT INTO tt_user_settings (user_id) VALUES (?)').run(id);
+
+      // Seed 2 starter welcome rooms so new accounts have immediate experience
+      const starterPersonas = SEED_PERSONAS.slice(0, 2);
+      for (const p of starterPersonas) {
+        const roomId = randomId('r-');
+        db.prepare('INSERT INTO tt_rooms (id, type, mystery_user_id, host_step, created_at) VALUES (?, ?, NULL, 0, ?)').run(roomId, 'direct', now);
+        db.prepare('INSERT INTO tt_room_members (room_id, user_id, unread_count, pinned, joined_at) VALUES (?, ?, 1, 0, ?)').run(roomId, id, now);
+        db.prepare('INSERT INTO tt_room_members (room_id, user_id, unread_count, pinned, joined_at) VALUES (?, ?, 0, 0, ?)').run(roomId, p.id, now);
+        db.prepare('INSERT INTO tt_messages (id, room_id, sender_id, body, created_at) VALUES (?, ?, ?, ?, ?)').run(randomId('m-'), roomId, p.id, p.helloText, now);
+      }
+      return this.findUserById(id);
+    },
+
+    async updateUserProfile(userId, { name, age, region, bio, mood }) {
+      db.prepare(
+        'UPDATE tt_users SET name = ?, age = ?, region = ?, bio = ?, mood = COALESCE(?, mood) WHERE id = ?'
+      ).run(name, age, region, bio, mood ?? null, userId);
+      return this.findUserById(userId);
+    },
+
+    async createSession({ userId, tokenHash, expiresAt }) {
+      const id = randomId('s-');
+      db.prepare(
+        'INSERT INTO tt_sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)'
+      ).run(id, userId, tokenHash, expiresAt, new Date().toISOString());
+      return id;
+    },
+
+    async findActiveSessionByTokenHash(tokenHash) {
+      const row = db
+        .prepare('SELECT * FROM tt_sessions WHERE token_hash = ? AND revoked_at IS NULL')
+        .get(tokenHash);
+      if (!row) return null;
+      if (new Date(row.expires_at).getTime() < Date.now()) return null;
+      return row;
+    },
+
+    async revokeSessionByTokenHash(tokenHash) {
+      db.prepare('UPDATE tt_sessions SET revoked_at = ? WHERE token_hash = ?').run(
+        new Date().toISOString(),
+        tokenHash
+      );
+    },
+
+    async getSettings(userId) {
+      const row = db.prepare('SELECT * FROM tt_user_settings WHERE user_id = ?').get(userId);
+      return mapSettings(row);
+    },
+
+    async updateSettings(userId, patch) {
+      const current = await this.getSettings(userId);
+      const next = { ...current, ...patch };
+      db.prepare(`
+        INSERT INTO tt_user_settings (user_id, notifications, voice, is_public, translate, font, translation_mode, language, blind_nickname)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET
+          notifications = excluded.notifications,
+          voice = excluded.voice,
+          is_public = excluded.is_public,
+          translate = excluded.translate,
+          font = excluded.font,
+          translation_mode = excluded.translation_mode,
+          language = excluded.language,
+          blind_nickname = excluded.blind_nickname
+      `).run(
+        userId,
+        next.notifications ? 1 : 0,
+        next.voice ? 1 : 0,
+        next.public ? 1 : 0,
+        next.translate ? 1 : 0,
+        next.font,
+        next.translation,
+        next.language,
+        next.blindNickname
+      );
+      return next;
+    },
+
+    async listBlockedIds(userId) {
+      return db
+        .prepare('SELECT blocked_id FROM tt_blocks WHERE blocker_id = ?')
+        .all(userId)
+        .map((r) => r.blocked_id);
+    },
+
+    async isBlockedEitherWay(userA, userB) {
+      const row = db
+        .prepare(
+          'SELECT 1 FROM tt_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?) LIMIT 1'
+        )
+        .get(userA, userB, userB, userA);
+      return Boolean(row);
+    },
+
+    async blockUser(blockerId, blockedId) {
+      db.prepare(
+        'INSERT OR IGNORE INTO tt_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)'
+      ).run(blockerId, blockedId, new Date().toISOString());
+    },
+
+    async unblockUser(blockerId, blockedId) {
+      db.prepare('DELETE FROM tt_blocks WHERE blocker_id = ? AND blocked_id = ?').run(
+        blockerId,
+        blockedId
+      );
+    },
+
+    async listLikeIds(userId) {
+      return db
+        .prepare('SELECT target_id FROM tt_likes WHERE user_id = ?')
+        .all(userId)
+        .map((r) => r.target_id);
+    },
+
+    async toggleLike(userId, targetId) {
+      const exists = db
+        .prepare('SELECT 1 FROM tt_likes WHERE user_id = ? AND target_id = ?')
+        .get(userId, targetId);
+      if (exists) {
+        db.prepare('DELETE FROM tt_likes WHERE user_id = ? AND target_id = ?').run(userId, targetId);
+        return false;
+      }
+      db.prepare('INSERT INTO tt_likes (user_id, target_id, created_at) VALUES (?, ?, ?)').run(
+        userId,
+        targetId,
+        new Date().toISOString()
+      );
+      return true;
+    },
+
+    async createReport({ reporterId, targetId, reason }) {
+      const id = randomId('rep-');
+      db.prepare(
+        'INSERT INTO tt_reports (id, reporter_id, target_id, reason, created_at) VALUES (?, ?, ?, ?, ?)'
+      ).run(id, reporterId, targetId, reason, new Date().toISOString());
+      return id;
+    },
+
+    async listDiscoveryUsers(viewerId) {
+      const rows = db
+        .prepare(`
+          SELECT * FROM tt_users
+          WHERE id != ?
+            AND id NOT IN (SELECT blocked_id FROM tt_blocks WHERE blocker_id = ?)
+            AND id NOT IN (SELECT blocker_id FROM tt_blocks WHERE blocked_id = ?)
+          ORDER BY is_persona DESC, created_at ASC
+        `)
+        .all(viewerId, viewerId, viewerId);
+      return rows.map(mapUser);
+    },
+
+    async listTodayPosts(viewerId) {
+      const rows = db
+        .prepare(`
+          SELECT p.id, p.user_id, p.body, p.created_at, u.name, u.region, u.image_idx
+          FROM tt_today_posts p
+          JOIN tt_users u ON u.id = p.user_id
+          WHERE p.user_id NOT IN (SELECT blocked_id FROM tt_blocks WHERE blocker_id = ?)
+            AND p.user_id NOT IN (SELECT blocker_id FROM tt_blocks WHERE blocked_id = ?)
+          ORDER BY p.created_at DESC
+          LIMIT 30
+        `)
+        .all(viewerId, viewerId);
+      return rows.map((r) => ({
+        id: r.id,
+        userId: r.user_id,
+        authorName: r.name,
+        region: r.region,
+        image: r.image_idx,
+        text: r.body,
+        createdAt: r.created_at
+      }));
+    },
+
+    async createTodayPost(userId, body) {
+      const id = randomId('tp-');
+      const now = new Date().toISOString();
+      db.prepare('INSERT INTO tt_today_posts (id, user_id, body, created_at) VALUES (?, ?, ?, ?)').run(
+        id,
+        userId,
+        body,
+        now
+      );
+      const user = await this.findUserById(userId);
+      return {
+        id,
+        userId,
+        authorName: user.name,
+        region: user.region,
+        image: user.image,
+        text: body,
+        createdAt: now
+      };
+    },
+
+    async getOrCreateDirectRoom(userA, userB) {
+      const existing = db
+        .prepare(`
+          SELECT r.id FROM tt_rooms r
+          JOIN tt_room_members m1 ON m1.room_id = r.id AND m1.user_id = ?
+          JOIN tt_room_members m2 ON m2.room_id = r.id AND m2.user_id = ?
+          WHERE r.type = 'direct'
+          LIMIT 1
+        `)
+        .get(userA, userB);
+      if (existing) return existing.id;
+
+      const roomId = randomId('r-');
+      const now = new Date().toISOString();
+      db.prepare('INSERT INTO tt_rooms (id, type, mystery_user_id, host_step, created_at) VALUES (?, ?, NULL, 0, ?)').run(
+        roomId,
+        'direct',
+        now
+      );
+      db.prepare('INSERT INTO tt_room_members (room_id, user_id, unread_count, pinned, joined_at) VALUES (?, ?, 0, 0, ?)').run(
+        roomId,
+        userA,
+        now
+      );
+      db.prepare('INSERT INTO tt_room_members (room_id, user_id, unread_count, pinned, joined_at) VALUES (?, ?, 0, 0, ?)').run(
+        roomId,
+        userB,
+        now
+      );
+      return roomId;
+    },
+
+    async getOrCreateBlindRoom(userId) {
+      const existing = db
+        .prepare(`
+          SELECT r.id FROM tt_rooms r
+          JOIN tt_room_members m ON m.room_id = r.id AND m.user_id = ?
+          WHERE r.type = 'blind'
+          LIMIT 1
+        `)
+        .get(userId);
+      if (existing) return existing.id;
+
+      // Pick a mystery persona not blocked by user (prefer p-5 은하당)
+      const candidates = await this.listDiscoveryUsers(userId);
+      const mystery = candidates.find((c) => c.id === 'p-5') || candidates[0];
+      const roomId = randomId('rb-');
+      const now = new Date().toISOString();
+      db.prepare(
+        'INSERT INTO tt_rooms (id, type, mystery_user_id, host_step, created_at) VALUES (?, ?, ?, 0, ?)'
+      ).run(roomId, 'blind', mystery?.id || null, now);
+      db.prepare(
+        'INSERT INTO tt_room_members (room_id, user_id, unread_count, pinned, joined_at) VALUES (?, ?, 0, 0, ?)'
+      ).run(roomId, userId, now);
+      if (mystery) {
+        db.prepare(
+          'INSERT INTO tt_room_members (room_id, user_id, unread_count, pinned, joined_at) VALUES (?, ?, 0, 0, ?)'
+        ).run(roomId, mystery.id, now);
+        db.prepare(
+          'INSERT INTO tt_messages (id, room_id, sender_id, body, created_at) VALUES (?, ?, ?, ?, ?)'
+        ).run(
+          randomId('m-'),
+          roomId,
+          mystery.id,
+          '안녕하세요! AI 살롱 호스트가 연결해 준 익명의 상대예요. 편하게 첫 질문부터 골라볼까요? 🌙',
+          now
+        );
+      }
+      return roomId;
+    },
+
+    async getRoomForMember(roomId, userId) {
+      const row = db
+        .prepare(`
+          SELECT r.*, m.unread_count, m.pinned
+          FROM tt_rooms r
+          JOIN tt_room_members m ON m.room_id = r.id AND m.user_id = ?
+          WHERE r.id = ?
+        `)
+        .get(userId, roomId);
+      if (!row) return null;
+      const members = db
+        .prepare('SELECT user_id FROM tt_room_members WHERE room_id = ?')
+        .all(roomId)
+        .map((m) => m.user_id);
+      return {
+        id: row.id,
+        type: row.type,
+        mysteryUserId: row.mystery_user_id,
+        hostStep: row.host_step,
+        unreadCount: row.unread_count,
+        pinned: Boolean(row.pinned),
+        memberIds: members,
+        createdAt: row.created_at
+      };
+    },
+
+    async listRoomsForUser(userId) {
+      const rows = db
+        .prepare(`
+          SELECT r.*, m.unread_count, m.pinned
+          FROM tt_rooms r
+          JOIN tt_room_members m ON m.room_id = r.id AND m.user_id = ?
+          ORDER BY m.pinned DESC, r.created_at DESC
+        `)
+        .all(userId);
+
+      const results = [];
+      for (const row of rows) {
+        const members = db
+          .prepare('SELECT user_id FROM tt_room_members WHERE room_id = ?')
+          .all(row.id)
+          .map((m) => m.user_id);
+        const otherId = members.find((id) => id !== userId) || row.mystery_user_id;
+        if (otherId && (await this.isBlockedEitherWay(userId, otherId))) {
+          continue;
+        }
+        const lastMsg = db
+          .prepare('SELECT * FROM tt_messages WHERE room_id = ? ORDER BY created_at DESC LIMIT 1')
+          .get(row.id);
+        const myMsgCount = db
+          .prepare('SELECT COUNT(*) AS c FROM tt_messages WHERE room_id = ? AND sender_id = ?')
+          .get(row.id, userId).c;
+
+        results.push({
+          id: row.id,
+          type: row.type,
+          otherId,
+          mysteryUserId: row.mystery_user_id,
+          hostStep: row.host_step,
+          unread: row.unread_count > 0,
+          unreadCount: row.unread_count,
+          pinned: Boolean(row.pinned),
+          myMessageCount: myMsgCount,
+          lastMessage: lastMsg
+            ? {
+                id: lastMsg.id,
+                text: lastMsg.body,
+                senderId: lastMsg.sender_id,
+                createdAt: lastMsg.created_at
+              }
+            : null
+        });
+      }
+      return results;
+    },
+
+    async listMessages(roomId) {
+      return db
+        .prepare('SELECT * FROM tt_messages WHERE room_id = ? ORDER BY created_at ASC')
+        .all(roomId)
+        .map((r) => ({
+          id: r.id,
+          roomId: r.room_id,
+          senderId: r.sender_id,
+          text: r.body,
+          risk: r.risk_category
+            ? {
+                category: r.risk_category,
+                severity: r.risk_severity,
+                keyword: r.risk_keyword
+              }
+            : null,
+          createdAt: r.created_at
+        }));
+    },
+
+    async addMessage({ roomId, senderId, text, risk = null }) {
+      const id = randomId('m-');
+      const now = new Date().toISOString();
+      db.prepare(
+        'INSERT INTO tt_messages (id, room_id, sender_id, body, risk_category, risk_severity, risk_keyword, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(
+        id,
+        roomId,
+        senderId,
+        text,
+        risk?.category || null,
+        risk?.severity || null,
+        risk?.keyword || null,
+        now
+      );
+      db.prepare(
+        'UPDATE tt_room_members SET unread_count = unread_count + 1 WHERE room_id = ? AND user_id != ?'
+      ).run(roomId, senderId);
+      return {
+        id,
+        roomId,
+        senderId,
+        text,
+        risk: risk?.flagged ? { category: risk.category, severity: risk.severity, keyword: risk.keyword } : null,
+        createdAt: now
+      };
+    },
+
+    async markRoomRead(roomId, userId) {
+      db.prepare('UPDATE tt_room_members SET unread_count = 0 WHERE room_id = ? AND user_id = ?').run(
+        roomId,
+        userId
+      );
+    },
+
+    async clearRoomMessages(roomId) {
+      db.prepare('DELETE FROM tt_messages WHERE room_id = ?').run(roomId);
+      db.prepare('UPDATE tt_rooms SET host_step = 0 WHERE id = ?').run(roomId);
+    },
+
+    async setRoomPinned(roomId, userId, pinned) {
+      if (pinned) {
+        db.prepare('UPDATE tt_room_members SET pinned = 0 WHERE user_id = ?').run(userId);
+      }
+      db.prepare('UPDATE tt_room_members SET pinned = ? WHERE room_id = ? AND user_id = ?').run(
+        pinned ? 1 : 0,
+        roomId,
+        userId
+      );
+    },
+
+    async advanceBlindHostStep(roomId) {
+      db.prepare('UPDATE tt_rooms SET host_step = host_step + 1 WHERE id = ?').run(roomId);
+      return db.prepare('SELECT host_step FROM tt_rooms WHERE id = ?').get(roomId)?.host_step ?? 0;
+    },
+
+    async countUserMessagesInRoom(roomId, userId) {
+      return db
+        .prepare('SELECT COUNT(*) AS c FROM tt_messages WHERE room_id = ? AND sender_id = ?')
+        .get(roomId, userId).c;
+    }
+  };
+}

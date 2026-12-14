@@ -1,0 +1,5 @@
+node_modules
+img
+server/data
+.env
+.env.local
