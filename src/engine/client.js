@@ -75,6 +75,16 @@ export const ttEngine = {
   updateProfile: (payload) => request('/profile', { method: 'PATCH', body: payload }),
   updateSettings: (payload) => request('/settings', { method: 'PATCH', body: payload }),
 
+  // Global Membership & Account Security
+  requestEmailOtp: () => request('/auth/verify-email/request', { method: 'POST' }),
+  confirmEmailOtp: (code) => request('/auth/verify-email/confirm', { method: 'POST', body: { code } }),
+  changePassword: (payload) => request('/auth/password/change', { method: 'POST', body: payload }),
+  listSessions: () => request('/account/sessions'),
+  revokeSession: (sessionId) =>
+    request(`/account/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  revokeOtherSessions: () => request('/account/sessions/revoke-others', { method: 'POST' }),
+  updateAccountStatus: (payload) => request('/account/status', { method: 'POST', body: payload }),
+
   // Discovery & Today Journal
   getDiscovery: () => request('/discovery'),
   getProfile: (id) => request(`/profiles/${encodeURIComponent(id)}`),

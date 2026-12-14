@@ -5337,6 +5337,354 @@ em {
   }
 }
 
+/* Global Membership Signup & Account Security Center */
+.global-auth-form .auth-subline {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  margin-top: 6px;
+}
+
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.pw-meter {
+  margin-top: 6px;
+}
+
+.pw-bars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.pw-bars i {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(20, 19, 22, 0.1);
+}
+
+.pw-meter.weak .pw-bars i.on {
+  background: #e11d48;
+}
+
+.pw-meter.ok .pw-bars i.on {
+  background: #d97706;
+}
+
+.pw-meter.strong .pw-bars i.on {
+  background: #16a34a;
+}
+
+.pw-meter small {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.consent-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 1px solid rgba(20, 19, 22, 0.08);
+}
+
+.consent-box .check-label {
+  align-items: flex-start;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.consent-box .check-label.optional {
+  color: var(--ink-muted);
+}
+
+.auth-alt-links {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.me-name-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.verified-icon {
+  color: var(--red);
+}
+
+.account-center {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 32px;
+}
+
+.account-card {
+  background: #ffffff;
+  border: 1px solid rgba(20, 19, 22, 0.08);
+  border-radius: 18px;
+  padding: 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.account-card.highlight {
+  background: linear-gradient(180deg, #fff8f9 0%, #ffffff 55%);
+  border-color: var(--red-border);
+}
+
+.account-card.danger-card {
+  border-color: rgba(212, 28, 58, 0.22);
+}
+
+.account-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.account-card-head h4 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.verify-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.verify-pill.verified {
+  background: #ecfdf5;
+  color: #15803d;
+  border: 1px solid rgba(22, 163, 74, 0.24);
+}
+
+.verify-pill.pending {
+  background: var(--red-soft);
+  color: var(--red);
+  border: 1px solid var(--red-border);
+}
+
+.account-identity-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.account-avatar-badge {
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+  background: var(--ink);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.account-identity-row h3 {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.account-identity-row h3 small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.account-identity-row p {
+  font-size: 12px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.tier-mini-tag {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(20, 19, 22, 0.06);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.account-email-box {
+  padding-top: 10px;
+  border-top: 1px solid rgba(20, 19, 22, 0.07);
+}
+
+.account-email-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+
+.otp-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.otp-preview-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--red-soft);
+  border: 1px solid var(--red-border);
+  font-size: 11px;
+  color: var(--red);
+  margin-bottom: 6px;
+}
+
+.otp-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.otp-input-row input {
+  flex: 1;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(20, 19, 22, 0.14);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  background: #ffffff;
+}
+
+.primary.sm {
+  height: 38px;
+  padding: 0 14px;
+  font-size: 12px;
+  border-radius: 10px;
+}
+
+.session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.session-row strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.session-row small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.current-pill {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--red);
+  color: #ffffff;
+}
+
+.session-revoke-btn,
+.mini-outline-btn,
+.mini-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid rgba(20, 19, 22, 0.14);
+  background: #ffffff;
+  color: var(--ink);
+}
+
+.mini-danger-btn {
+  border-color: var(--red-border);
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.compact-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.compact-form input {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(20, 19, 22, 0.14);
+  background: var(--bg);
+  font-size: 12.5px;
+}
+
+.lifecycle-btns {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.muted-sm {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+.inline-link {
+  color: var(--red);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     scroll-behavior: auto !important;

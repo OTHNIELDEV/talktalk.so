@@ -17,9 +17,20 @@ function mapUser(row) {
   return {
     id: row.id,
     handle: row.handle,
+    email: row.email || '',
     name: row.name,
     gender: row.gender || 'female',
     age: row.age,
+    birthYear: row.birth_year || null,
+    countryCode: row.country_code || 'KR',
+    preferredLanguage: row.preferred_language || '한국어',
+    timezone: row.timezone || 'Asia/Seoul',
+    membershipTier: row.membership_tier || 'free',
+    emailVerified: Boolean(row.email_verified),
+    accountStatus: row.account_status || 'active',
+    termsAcceptedAt: row.terms_accepted_at || null,
+    privacyAcceptedAt: row.privacy_accepted_at || null,
+    marketingOptIn: Boolean(row.marketing_opt_in),
     region: row.region,
     distance: row.distance || '2.5km',
     bio: row.bio || '',
@@ -80,10 +91,23 @@ export function createSqliteRepo(dbPath = ':memory:') {
     CREATE TABLE IF NOT EXISTS tt_users (
       id TEXT PRIMARY KEY,
       handle TEXT NOT NULL UNIQUE,
+      email TEXT,
       password_hash TEXT NOT NULL,
       name TEXT NOT NULL,
       gender TEXT NOT NULL DEFAULT 'female',
       age INTEGER NOT NULL,
+      birth_year INTEGER,
+      country_code TEXT NOT NULL DEFAULT 'KR',
+      preferred_language TEXT NOT NULL DEFAULT '한국어',
+      timezone TEXT NOT NULL DEFAULT 'Asia/Seoul',
+      membership_tier TEXT NOT NULL DEFAULT 'free',
+      email_verified INTEGER NOT NULL DEFAULT 0,
+      verification_code_hash TEXT,
+      verification_expires_at TEXT,
+      account_status TEXT NOT NULL DEFAULT 'active',
+      terms_accepted_at TEXT,
+      privacy_accepted_at TEXT,
+      marketing_opt_in INTEGER NOT NULL DEFAULT 0,
       region TEXT NOT NULL,
       distance TEXT DEFAULT '2.5km',
       bio TEXT DEFAULT '',
@@ -108,6 +132,7 @@ export function createSqliteRepo(dbPath = ':memory:') {
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL REFERENCES tt_users(id) ON DELETE CASCADE,
       token_hash TEXT NOT NULL UNIQUE,
+      device_label TEXT NOT NULL DEFAULT 'Web Browser',
       expires_at TEXT NOT NULL,
       revoked_at TEXT,
       created_at TEXT NOT NULL
@@ -193,10 +218,29 @@ export function createSqliteRepo(dbPath = ':memory:') {
   `);
 
   // Safe migration for pre-existing local sqlite files
-  try {
-    db.exec("ALTER TABLE tt_users ADD COLUMN gender TEXT NOT NULL DEFAULT 'female';");
-  } catch {
-    // column already exists
+  const alterStmts = [
+    "ALTER TABLE tt_users ADD COLUMN gender TEXT NOT NULL DEFAULT 'female';",
+    'ALTER TABLE tt_users ADD COLUMN email TEXT;',
+    'ALTER TABLE tt_users ADD COLUMN birth_year INTEGER;',
+    "ALTER TABLE tt_users ADD COLUMN country_code TEXT NOT NULL DEFAULT 'KR';",
+    "ALTER TABLE tt_users ADD COLUMN preferred_language TEXT NOT NULL DEFAULT '한국어';",
+    "ALTER TABLE tt_users ADD COLUMN timezone TEXT NOT NULL DEFAULT 'Asia/Seoul';",
+    "ALTER TABLE tt_users ADD COLUMN membership_tier TEXT NOT NULL DEFAULT 'free';",
+    'ALTER TABLE tt_users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0;',
+    'ALTER TABLE tt_users ADD COLUMN verification_code_hash TEXT;',
+    'ALTER TABLE tt_users ADD COLUMN verification_expires_at TEXT;',
+    "ALTER TABLE tt_users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active';",
+    'ALTER TABLE tt_users ADD COLUMN terms_accepted_at TEXT;',
+    'ALTER TABLE tt_users ADD COLUMN privacy_accepted_at TEXT;',
+    'ALTER TABLE tt_users ADD COLUMN marketing_opt_in INTEGER NOT NULL DEFAULT 0;',
+    "ALTER TABLE tt_sessions ADD COLUMN device_label TEXT NOT NULL DEFAULT 'Web Browser';"
+  ];
+  for (const stmt of alterStmts) {
+    try {
+      db.exec(stmt);
+    } catch {
+      // column already exists
+    }
   }
 
   function seedIfEmpty() {
@@ -385,25 +429,96 @@ export function createSqliteRepo(dbPath = ':memory:') {
     },
 
     async findUserByHandle(handle) {
-      const row = db.prepare('SELECT * FROM tt_users WHERE LOWER(handle) = LOWER(?)').get(handle);
+      const row = db
+        .prepare("SELECT * FROM tt_users WHERE LOWER(handle) = LOWER(?) AND account_status != 'deleted'")
+        .get(handle);
+      if (!row) return null;
+      return { ...mapUser(row), passwordHash: row.password_hash };
+    },
+
+    async findUserByEmail(email) {
+      if (!email) return null;
+      const row = db
+        .prepare("SELECT * FROM tt_users WHERE LOWER(email) = LOWER(?) AND account_status != 'deleted'")
+        .get(email);
+      if (!row) return null;
+      return { ...mapUser(row), passwordHash: row.password_hash };
+    },
+
+    async findUserByIdentifier(identifier) {
+      const row = db
+        .prepare(
+          "SELECT * FROM tt_users WHERE (LOWER(handle) = LOWER(?) OR LOWER(email) = LOWER(?)) AND account_status != 'deleted' LIMIT 1"
+        )
+        .get(identifier, identifier);
       if (!row) return null;
       return { ...mapUser(row), passwordHash: row.password_hash };
     },
 
     async findUserById(id) {
-      return mapUser(db.prepare('SELECT * FROM tt_users WHERE id = ?').get(id));
+      const row = db.prepare('SELECT * FROM tt_users WHERE id = ?').get(id);
+      return mapUser(row);
     },
 
-    async createUser({ handle, passwordHash, name, gender = 'male', age = 27, region = '서울특별시 성동구', bio = '', mood = '차분한 심야 톤' }) {
+    async findUserWithPasswordById(id) {
+      const row = db.prepare('SELECT * FROM tt_users WHERE id = ?').get(id);
+      if (!row) return null;
+      return { ...mapUser(row), passwordHash: row.password_hash };
+    },
+
+    async createUser({
+      handle,
+      email = null,
+      passwordHash,
+      name,
+      gender = 'male',
+      age = 27,
+      birthYear = null,
+      countryCode = 'KR',
+      preferredLanguage = '한국어',
+      timezone = 'Asia/Seoul',
+      region = '서울특별시 성동구',
+      bio = '',
+      mood = '차분한 심야 톤',
+      termsAcceptedAt = null,
+      privacyAcceptedAt = null,
+      marketingOptIn = false
+    }) {
       const id = randomId('u-');
       const now = new Date().toISOString();
       const imageIdx = gender === 'female' ? 5 : 11;
       db.prepare(`
         INSERT INTO tt_users (
-          id, handle, password_hash, name, gender, age, region, bio, mood, image_idx, is_persona, online, active_text, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, '방금 접속', ?)
-      `).run(id, handle, passwordHash, name || handle, gender, age, region, bio, mood, imageIdx, now);
-      db.prepare('INSERT INTO tt_user_settings (user_id, translate) VALUES (?, 1)').run(id);
+          id, handle, email, password_hash, name, gender, age, birth_year,
+          country_code, preferred_language, timezone, membership_tier, email_verified,
+          account_status, terms_accepted_at, privacy_accepted_at, marketing_opt_in,
+          region, bio, mood, image_idx, is_persona, online, active_text, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'free', 0, 'active', ?, ?, ?, ?, ?, ?, ?, 0, 1, '방금 접속', ?)
+      `).run(
+        id,
+        handle,
+        email || null,
+        passwordHash,
+        name || handle,
+        gender,
+        age,
+        birthYear,
+        countryCode,
+        preferredLanguage,
+        timezone,
+        termsAcceptedAt || now,
+        privacyAcceptedAt || now,
+        marketingOptIn ? 1 : 0,
+        region,
+        bio,
+        mood,
+        imageIdx,
+        now
+      );
+      db.prepare('INSERT INTO tt_user_settings (user_id, translate, language) VALUES (?, 1, ?)').run(
+        id,
+        preferredLanguage
+      );
 
       // Seed 2 starter welcome rooms with opposite-gender personas
       const starterPersonas = (gender === 'female' ? MALE_SEED_PERSONAS : SEED_PERSONAS).slice(0, 2);
@@ -417,19 +532,121 @@ export function createSqliteRepo(dbPath = ':memory:') {
       return this.findUserById(id);
     },
 
-    async updateUserProfile(userId, { name, age, region, bio, mood }) {
+    async updateUserProfile(userId, { name, age, region, bio, mood, gender, countryCode, timezone, email }) {
+      const current = await this.findUserById(userId);
+      const emailChanged = email !== undefined && email !== (current?.email || '');
       db.prepare(
-        'UPDATE tt_users SET name = ?, age = ?, region = ?, bio = ?, mood = COALESCE(?, mood) WHERE id = ?'
-      ).run(name, age, region, bio, mood ?? null, userId);
+        `UPDATE tt_users
+         SET name = ?, age = ?, region = ?, bio = ?,
+             mood = COALESCE(?, mood),
+             gender = COALESCE(?, gender),
+             country_code = COALESCE(?, country_code),
+             timezone = COALESCE(?, timezone),
+             email = CASE WHEN ? IS NOT NULL THEN NULLIF(?, '') ELSE email END,
+             email_verified = CASE WHEN ? = 1 THEN 0 ELSE email_verified END
+         WHERE id = ?`
+      ).run(
+        name,
+        age,
+        region,
+        bio,
+        mood ?? null,
+        gender ?? null,
+        countryCode ?? null,
+        timezone ?? null,
+        email !== undefined ? email : null,
+        email !== undefined ? email : null,
+        emailChanged ? 1 : 0,
+        userId
+      );
       return this.findUserById(userId);
     },
 
-    async createSession({ userId, tokenHash, expiresAt }) {
+    async setEmailVerificationCode(userId, codeHash, expiresAt) {
+      db.prepare(
+        'UPDATE tt_users SET verification_code_hash = ?, verification_expires_at = ? WHERE id = ?'
+      ).run(codeHash, expiresAt, userId);
+    },
+
+    async verifyEmailCode(userId, codeHash) {
+      const row = db
+        .prepare('SELECT verification_code_hash, verification_expires_at FROM tt_users WHERE id = ?')
+        .get(userId);
+      if (!row || !row.verification_code_hash) return { ok: false, reason: 'NO_CODE' };
+      if (new Date(row.verification_expires_at).getTime() < Date.now()) {
+        return { ok: false, reason: 'EXPIRED' };
+      }
+      if (row.verification_code_hash !== codeHash) return { ok: false, reason: 'MISMATCH' };
+      db.prepare(
+        'UPDATE tt_users SET email_verified = 1, verification_code_hash = NULL, verification_expires_at = NULL WHERE id = ?'
+      ).run(userId);
+      return { ok: true, user: await this.findUserById(userId) };
+    },
+
+    async updatePasswordHash(userId, passwordHash) {
+      db.prepare('UPDATE tt_users SET password_hash = ? WHERE id = ?').run(passwordHash, userId);
+    },
+
+    async setAccountStatus(userId, status) {
+      const now = new Date().toISOString();
+      if (status === 'deleted') {
+        const anonHandle = `deleted_${userId.slice(-8)}_${Date.now().toString(36)}`;
+        db.prepare(
+          `UPDATE tt_users
+           SET account_status = 'deleted', handle = ?, email = NULL, name = '탈퇴한 회원',
+               bio = '', online = 0, email_verified = 0, verification_code_hash = NULL
+           WHERE id = ?`
+        ).run(anonHandle, userId);
+        db.prepare('UPDATE tt_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(now, userId);
+      } else {
+        db.prepare('UPDATE tt_users SET account_status = ?, online = ? WHERE id = ?').run(
+          status,
+          status === 'active' ? 1 : 0,
+          userId
+        );
+        if (status === 'dormant') {
+          db.prepare('UPDATE tt_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(now, userId);
+        }
+      }
+      return this.findUserById(userId);
+    },
+
+    async createSession({ userId, tokenHash, expiresAt, deviceLabel = 'Web Browser' }) {
       const id = randomId('s-');
       db.prepare(
-        'INSERT INTO tt_sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)'
-      ).run(id, userId, tokenHash, expiresAt, new Date().toISOString());
+        'INSERT INTO tt_sessions (id, user_id, token_hash, device_label, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(id, userId, tokenHash, deviceLabel, expiresAt, new Date().toISOString());
       return id;
+    },
+
+    async listActiveSessions(userId) {
+      const nowIso = new Date().toISOString();
+      return db
+        .prepare(
+          'SELECT id, token_hash, device_label, expires_at, created_at FROM tt_sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC'
+        )
+        .all(userId, nowIso)
+        .map((r) => ({
+          id: r.id,
+          tokenHash: r.token_hash,
+          deviceLabel: r.device_label || 'Web Browser',
+          expiresAt: r.expires_at,
+          createdAt: r.created_at
+        }));
+    },
+
+    async revokeSessionById(userId, sessionId) {
+      db.prepare('UPDATE tt_sessions SET revoked_at = ? WHERE id = ? AND user_id = ?').run(
+        new Date().toISOString(),
+        sessionId,
+        userId
+      );
+    },
+
+    async revokeOtherSessions(userId, keepTokenHash) {
+      db.prepare(
+        'UPDATE tt_sessions SET revoked_at = ? WHERE user_id = ? AND token_hash != ? AND revoked_at IS NULL'
+      ).run(new Date().toISOString(), userId, keepTokenHash);
     },
 
     async findActiveSessionByTokenHash(tokenHash) {
@@ -550,6 +767,7 @@ export function createSqliteRepo(dbPath = ':memory:') {
           SELECT * FROM tt_users
           WHERE id != ?
             AND gender = ?
+            AND account_status = 'active'
             AND id NOT IN (SELECT blocked_id FROM tt_blocks WHERE blocker_id = ?)
             AND id NOT IN (SELECT blocker_id FROM tt_blocks WHERE blocked_id = ?)
           ORDER BY is_persona DESC, created_at ASC

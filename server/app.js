@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import { config } from './config.js';
 import {
@@ -16,17 +17,20 @@ import {
   strictCors
 } from './security/middleware.js';
 import {
+  accountStatusSchema,
   cleanText,
   directRoomSchema,
   loginSchema,
   messageSchema,
   onboardingSchema,
+  passwordChangeSchema,
   profileUpdateSchema,
   reportSchema,
   settingsUpdateSchema,
   signupSchema,
   todayPostSchema,
   translateSchema,
+  verifyEmailConfirmSchema,
   wingmanSchema
 } from './security/validators.js';
 import { analyzeMessageSafety } from './security/pii.js';
@@ -56,6 +60,56 @@ function formatKoTime(iso) {
   }
 }
 
+function parseDeviceLabel(req) {
+  const ua = String(req.headers['user-agent'] || '');
+  const os = /iPhone|iPad/i.test(ua)
+    ? 'iOS'
+    : /Android/i.test(ua)
+    ? 'Android'
+    : /Macintosh|Mac OS/i.test(ua)
+    ? 'macOS'
+    : /Windows/i.test(ua)
+    ? 'Windows'
+    : /Linux/i.test(ua)
+    ? 'Linux'
+    : 'Web';
+  const browser = /Edg\//i.test(ua)
+    ? 'Edge'
+    : /Chrome\//i.test(ua)
+    ? 'Chrome'
+    : /Safari\//i.test(ua)
+    ? 'Safari'
+    : /Firefox\//i.test(ua)
+    ? 'Firefox'
+    : 'Browser';
+  return `${os} · ${browser}`;
+}
+
+async function sendVerificationEmail({ to, name, code }) {
+  if (!config.resendApiKey) {
+    return { sent: true, deliveryMode: 'staging-preview', previewCode: code };
+  }
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${config.resendApiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: config.resendFromEmail,
+        to: [to],
+        subject: `[talktalk.so] Verification Code: ${code}`,
+        html: `<div style="font-family:sans-serif;max-width:460px;margin:0 auto;padding:24px;border:1px solid #eee;border-radius:16px;"><h2 style="color:#d41c3a;margin:0 0 12px;">talktalk.so</h2><p>Hi ${name || 'Member'},</p><p>Your 6-digit email verification code is:</p><div style="font-size:28px;font-weight:800;letter-spacing:6px;padding:14px 18px;background:#faf9f7;border-radius:12px;text-align:center;color:#141316;">${code}</div><p style="font-size:12px;color:#666;margin-top:16px;">This code expires in 10 minutes.</p></div>`
+      })
+    });
+    if (res.ok) return { sent: true, deliveryMode: 'resend-email' };
+  } catch {
+    // fall through to staging preview fallback on transient provider failure
+  }
+  return { sent: true, deliveryMode: 'staging-preview', previewCode: code };
+}
+
 export function createExpressApp(repo, { getWsHub } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -74,12 +128,13 @@ export function createExpressApp(repo, { getWsHub } = {}) {
 
   const requireAuth = createAuthGuard(repo);
 
-  async function issueSession(res, user, { setCookie = true } = {}) {
+  async function issueSession(res, user, { setCookie = true, req = null } = {}) {
     const exp = Date.now() + config.sessionTtlMs;
     const token = signSessionToken({ uid: user.id, sid: randomId('j-'), exp });
     await repo.createSession({
       userId: user.id,
       tokenHash: sha256(token),
+      deviceLabel: req ? parseDeviceLabel(req) : 'Web Browser',
       expiresAt: new Date(exp).toISOString()
     });
     if (setCookie) setSessionCookie(res, token);
@@ -118,29 +173,81 @@ export function createExpressApp(repo, { getWsHub } = {}) {
   });
 
   // ============================================================
-  // Auth Routes
+  // Global Membership & Auth Routes
   // ============================================================
   app.post('/api/auth/signup', authLimiter, async (req, res, next) => {
     try {
       const data = validate(signupSchema, req, res);
       if (!data) return;
+      if (data.termsAccepted === false || data.privacyAccepted === false) {
+        res.status(400).json({
+          error: '서비스 이용약관 및 개인정보처리방침에 동의해야 가입할 수 있습니다.',
+          code: 'CONSENT_REQUIRED'
+        });
+        return;
+      }
       const existing = await repo.findUserByHandle(data.handle);
       if (existing) {
         res.status(409).json({ error: '이미 사용 중인 아이디입니다.', code: 'HANDLE_TAKEN' });
         return;
       }
+      const normalizedEmail = data.email ? data.email.trim().toLowerCase() : null;
+      if (normalizedEmail) {
+        const emailTaken = await repo.findUserByEmail(normalizedEmail);
+        if (emailTaken) {
+          res.status(409).json({ error: '이미 가입된 이메일 주소입니다.', code: 'EMAIL_TAKEN' });
+          return;
+        }
+      }
+      const computedAge = data.birthYear
+        ? new Date().getFullYear() - data.birthYear
+        : data.age || 27;
+      if (computedAge < 19) {
+        res.status(400).json({ error: '만 19세 이상 성인만 가입할 수 있습니다.', code: 'AGE_RESTRICTED' });
+        return;
+      }
+      const now = new Date().toISOString();
+      const countryCode = data.countryCode || 'KR';
+      const preferredLanguage = data.language || '한국어';
+      const defaultRegions = {
+        KR: '서울특별시 성동구',
+        US: '미국 뉴욕',
+        JP: '일본 도쿄',
+        VN: '베트남 호치민',
+        CN: '중국 상하이',
+        PH: '필리핀 마닐라',
+        SG: '싱가포르',
+        GB: '영국 런던',
+        AU: '호주 시드니',
+        TH: '태국 방콕',
+        TW: '대만 타이베이',
+        CA: '캐나다 토론토'
+      };
       const user = await repo.createUser({
         handle: data.handle,
+        email: normalizedEmail,
         passwordHash: hashPassword(data.password),
         name: cleanText(data.name || data.handle, 16),
         gender: data.gender || 'male',
-        age: data.age || 27,
-        region: cleanText(data.region || '서울특별시 성동구', 40),
-        bio: cleanText(data.bio || 'talktalk.so 라운지에서 새로운 인연을 기다려요.', 300),
-        mood: cleanText(data.mood || '차분한 심야 톤', 40)
+        age: computedAge,
+        birthYear: data.birthYear || new Date().getFullYear() - computedAge,
+        countryCode,
+        preferredLanguage,
+        timezone: cleanText(data.timezone || 'Asia/Seoul', 60),
+        region: cleanText(data.region || defaultRegions[countryCode] || 'Seoul', 40),
+        bio: cleanText(data.bio || 'talktalk.so 글로벌 라운지에서 새로운 대화를 시작해요.', 300),
+        mood: cleanText(data.mood || '차분한 심야 톤', 40),
+        termsAcceptedAt: now,
+        privacyAcceptedAt: now,
+        marketingOptIn: Boolean(data.marketingOptIn)
       });
-      const token = await issueSession(res, user);
-      await repo.logAudit({ userId: user.id, eventType: 'auth_signup', severity: 'info' });
+      const token = await issueSession(res, user, { req });
+      await repo.logAudit({
+        userId: user.id,
+        eventType: 'auth_signup',
+        severity: 'info',
+        meta: { countryCode, preferredLanguage, hasEmail: Boolean(normalizedEmail) }
+      });
       const [settings, likes, blocked] = await Promise.all([
         repo.getSettings(user.id),
         repo.listLikeIds(user.id),
@@ -156,22 +263,28 @@ export function createExpressApp(repo, { getWsHub } = {}) {
     try {
       const data = validate(loginSchema, req, res);
       if (!data) return;
-      const found = await repo.findUserByHandle(data.handle);
+      const loginId = (data.identifier || data.handle || '').trim();
+      const found = await repo.findUserByIdentifier(loginId);
       // Constant-path generic error prevents account enumeration
       if (!found || !verifyPassword(data.password, found.passwordHash)) {
         await repo.logAudit({
           eventType: 'auth_login_failed',
           severity: 'warn',
-          meta: { handlePrefix: data.handle.slice(0, 3) }
+          meta: { idPrefix: loginId.slice(0, 3) }
         });
         res.status(401).json({
-          error: '아이디 또는 비밀번호가 올바르지 않습니다.',
+          error: '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.',
           code: 'INVALID_CREDENTIALS'
         });
         return;
       }
-      const { passwordHash: _omit, ...user } = found;
-      const token = await issueSession(res, user);
+      let userObj = found;
+      if (found.accountStatus === 'dormant') {
+        userObj = await repo.setAccountStatus(found.id, 'active');
+        await repo.logAudit({ userId: found.id, eventType: 'account_reactivated', severity: 'info' });
+      }
+      const { passwordHash: _omit, ...user } = userObj;
+      const token = await issueSession(res, user, { req });
       await repo.logAudit({ userId: user.id, eventType: 'auth_login_ok', severity: 'info' });
       const [settings, likes, blocked] = await Promise.all([
         repo.getSettings(user.id),
@@ -195,13 +308,161 @@ export function createExpressApp(repo, { getWsHub } = {}) {
         return;
       }
       const { passwordHash: _omit, ...user } = found;
-      const token = await issueSession(res, user, { setCookie: !tabScoped });
+      const token = await issueSession(res, user, { setCookie: !tabScoped, req });
       const [settings, likes, blocked] = await Promise.all([
         repo.getSettings(user.id),
         repo.listLikeIds(user.id),
         repo.listBlockedIds(user.id)
       ]);
       res.json({ user, settings, likes, blocked, token, mutualRoomId: 'r-mutual-demo' });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Email OTP Verification (Global Trust Badge)
+  app.post('/api/auth/verify-email/request', requireAuth, authLimiter, async (req, res, next) => {
+    try {
+      const email = req.user.email;
+      if (!email) {
+        res.status(400).json({
+          error: '먼저 프로필에 이메일 주소를 등록해주세요.',
+          code: 'EMAIL_REQUIRED'
+        });
+        return;
+      }
+      const code = String(crypto.randomInt(100000, 1000000));
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      await repo.setEmailVerificationCode(req.user.id, sha256(code), expiresAt);
+      const delivery = await sendVerificationEmail({ to: email, name: req.user.name, code });
+      await repo.logAudit({
+        userId: req.user.id,
+        eventType: 'email_otp_requested',
+        severity: 'info',
+        meta: { deliveryMode: delivery.deliveryMode }
+      });
+      res.json({ ok: true, expiresAt, ...delivery });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/auth/verify-email/confirm', requireAuth, authLimiter, async (req, res, next) => {
+    try {
+      const data = validate(verifyEmailConfirmSchema, req, res);
+      if (!data) return;
+      const result = await repo.verifyEmailCode(req.user.id, sha256(data.code));
+      if (!result.ok) {
+        const msg =
+          result.reason === 'EXPIRED'
+            ? '인증 코드가 만료되었습니다. 새 코드를 요청해주세요.'
+            : '인증 코드가 일치하지 않습니다.';
+        res.status(400).json({ error: msg, code: result.reason });
+        return;
+      }
+      await repo.logAudit({ userId: req.user.id, eventType: 'email_verified', severity: 'info' });
+      res.json({ ok: true, user: result.user });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Password Change + Revoke Other Sessions
+  app.post('/api/auth/password/change', requireAuth, authLimiter, async (req, res, next) => {
+    try {
+      if (req.user.id === 'u-demo' || req.user.id === 'u-female') {
+        res.status(403).json({
+          error: '체험 계정은 비밀번호 변경이 제한됩니다. 신규 가입 계정으로 이용해 주세요.',
+          code: 'DEMO_PROTECTED'
+        });
+        return;
+      }
+      const data = validate(passwordChangeSchema, req, res);
+      if (!data) return;
+      const full = await repo.findUserWithPasswordById(req.user.id);
+      if (!full || !verifyPassword(data.currentPassword, full.passwordHash)) {
+        res.status(401).json({ error: '현재 비밀번호가 올바르지 않습니다.', code: 'INVALID_PASSWORD' });
+        return;
+      }
+      await repo.updatePasswordHash(req.user.id, hashPassword(data.newPassword));
+      await repo.revokeOtherSessions(req.user.id, sha256(req.sessionToken));
+      await repo.logAudit({ userId: req.user.id, eventType: 'password_changed', severity: 'info' });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Active Sessions & Devices Management
+  app.get('/api/account/sessions', requireAuth, async (req, res, next) => {
+    try {
+      const currentHash = sha256(req.sessionToken);
+      const list = await repo.listActiveSessions(req.user.id);
+      res.json({
+        sessions: list.map((s) => ({
+          id: s.id,
+          deviceLabel: s.deviceLabel,
+          createdAt: s.createdAt,
+          expiresAt: s.expiresAt,
+          isCurrent: s.tokenHash === currentHash
+        }))
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/account/sessions/:sessionId', requireAuth, async (req, res, next) => {
+    try {
+      await repo.revokeSessionById(req.user.id, req.params.sessionId);
+      await repo.logAudit({
+        userId: req.user.id,
+        eventType: 'session_revoked',
+        severity: 'info',
+        meta: { sessionId: req.params.sessionId }
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.post('/api/account/sessions/revoke-others', requireAuth, async (req, res, next) => {
+    try {
+      await repo.revokeOtherSessions(req.user.id, sha256(req.sessionToken));
+      await repo.logAudit({ userId: req.user.id, eventType: 'other_sessions_revoked', severity: 'info' });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Account Lifecycle: Dormancy & GDPR/PIPA Deletion
+  app.post('/api/account/status', requireAuth, authLimiter, async (req, res, next) => {
+    try {
+      if (req.user.id === 'u-demo' || req.user.id === 'u-female') {
+        res.status(403).json({
+          error: '체험 계정은 휴면·탈퇴가 제한됩니다. 신규 가입 계정으로 테스트해 주세요.',
+          code: 'DEMO_PROTECTED'
+        });
+        return;
+      }
+      const data = validate(accountStatusSchema, req, res);
+      if (!data) return;
+      const full = await repo.findUserWithPasswordById(req.user.id);
+      if (!full || !verifyPassword(data.password, full.passwordHash)) {
+        res.status(401).json({ error: '비밀번호가 올바르지 않습니다.', code: 'INVALID_PASSWORD' });
+        return;
+      }
+      const nextStatus = data.action === 'delete' ? 'deleted' : 'dormant';
+      await repo.setAccountStatus(req.user.id, nextStatus);
+      clearSessionCookie(res);
+      await repo.logAudit({
+        userId: req.user.id,
+        eventType: nextStatus === 'deleted' ? 'account_deleted' : 'account_dormant',
+        severity: 'warn'
+      });
+      res.json({ ok: true, status: nextStatus });
     } catch (err) {
       next(err);
     }
@@ -238,12 +499,25 @@ export function createExpressApp(repo, { getWsHub } = {}) {
     try {
       const data = validate(profileUpdateSchema, req, res);
       if (!data) return;
+      const normalizedEmail =
+        data.email !== undefined ? (data.email.trim().toLowerCase() || '') : undefined;
+      if (normalizedEmail && normalizedEmail !== (req.user.email || '').toLowerCase()) {
+        const taken = await repo.findUserByEmail(normalizedEmail);
+        if (taken && taken.id !== req.user.id) {
+          res.status(409).json({ error: '이미 다른 계정에 등록된 이메일입니다.', code: 'EMAIL_TAKEN' });
+          return;
+        }
+      }
       const user = await repo.updateUserProfile(req.user.id, {
         name: cleanText(data.name, 16),
         age: data.age,
         region: cleanText(data.region, 40),
         bio: cleanText(data.bio, 300),
-        mood: data.mood ? cleanText(data.mood, 40) : undefined
+        mood: data.mood ? cleanText(data.mood, 40) : undefined,
+        gender: data.gender,
+        countryCode: data.countryCode,
+        timezone: data.timezone ? cleanText(data.timezone, 60) : undefined,
+        email: normalizedEmail
       });
       res.json({ user });
     } catch (err) {

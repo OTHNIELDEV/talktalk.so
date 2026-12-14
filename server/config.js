@@ -24,6 +24,8 @@ export const config = {
   cookieName: 'tt_session',
   geminiApiKey: cleanEnv(process.env.GEMINI_API_KEY),
   geminiModel: cleanEnv(process.env.GEMINI_MODEL) || 'gemini-2.5-flash',
+  resendApiKey: cleanEnv(process.env.RESEND_API_KEY),
+  resendFromEmail: cleanEnv(process.env.RESEND_FROM_EMAIL) || 'talktalk.so <noreply@talktalk.so>',
   supabaseUrl: cleanEnv(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL),
   supabaseServiceKey: cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY),
   bridgeSecret: cleanEnv(process.env.TT_BRIDGE_SECRET),

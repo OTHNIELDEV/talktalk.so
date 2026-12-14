@@ -357,4 +357,136 @@ describe('tt.so Security, Auth, AI & Real-time Chat Engine', () => {
     assert.equal(latest.text, '안녕하세요! 주말에 커피 한 잔 할까요?');
     assert.equal(latest.translation.targetLang, 'vi');
   });
+
+  it('9. Global Membership System (19+ age guard, email login, 6-digit OTP, password change, sessions, dormancy & GDPR delete)', async () => {
+    // Underage signup MUST be blocked
+    const minor = await api('/api/auth/signup', {
+      method: 'POST',
+      body: {
+        handle: 'minor_test',
+        email: 'minor@example.com',
+        password: 'Password123!',
+        birthYear: new Date().getFullYear() - 15,
+        countryCode: 'VN',
+        language: 'Tiếng Việt',
+        termsAccepted: true,
+        privacyAccepted: true
+      }
+    });
+    assert.equal(minor.status, 400);
+
+    // Valid global female signup (Vietnam)
+    const reg = await api('/api/auth/signup', {
+      method: 'POST',
+      body: {
+        handle: 'linh_saigon',
+        email: 'linh.vn@example.com',
+        password: 'Password123!',
+        name: 'Linh',
+        gender: 'female',
+        birthYear: 1998,
+        countryCode: 'VN',
+        language: 'Tiếng Việt',
+        timezone: 'Asia/Ho_Chi_Minh',
+        termsAccepted: true,
+        privacyAccepted: true,
+        marketingOptIn: true
+      }
+    });
+    assert.equal(reg.status, 201);
+    assert.equal(reg.json.user.countryCode, 'VN');
+    assert.equal(reg.json.user.emailVerified, false);
+    assert.equal(reg.json.settings.language, 'Tiếng Việt');
+    const token1 = reg.json.token;
+
+    // Duplicate email MUST be rejected with 409
+    const dupEmail = await api('/api/auth/signup', {
+      method: 'POST',
+      body: {
+        handle: 'linh_other',
+        email: 'LINH.VN@example.com',
+        password: 'Password123!',
+        birthYear: 1998,
+        termsAccepted: true,
+        privacyAccepted: true
+      }
+    });
+    assert.equal(dupEmail.status, 409);
+
+    // Email 6-digit OTP verification
+    const otpReq = await api('/api/auth/verify-email/request', {
+      method: 'POST',
+      token: token1
+    });
+    assert.equal(otpReq.status, 200);
+    assert.match(otpReq.json.previewCode, /^\d{6}$/);
+
+    const badOtp = await api('/api/auth/verify-email/confirm', {
+      method: 'POST',
+      token: token1,
+      body: { code: '000000' === otpReq.json.previewCode ? '999999' : '000000' }
+    });
+    assert.equal(badOtp.status, 400);
+
+    const goodOtp = await api('/api/auth/verify-email/confirm', {
+      method: 'POST',
+      token: token1,
+      body: { code: otpReq.json.previewCode }
+    });
+    assert.equal(goodOtp.status, 200);
+    assert.equal(goodOtp.json.user.emailVerified, true);
+
+    // Email-based login + Active Session management
+    const emailLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'linh.vn@example.com', password: 'Password123!' }
+    });
+    assert.equal(emailLogin.status, 200);
+    const token2 = emailLogin.json.token;
+
+    const sessBefore = await api('/api/account/sessions', { token: token2 });
+    assert.equal(sessBefore.status, 200);
+    assert.ok(sessBefore.json.sessions.length >= 2);
+
+    // Password change revokes other sessions
+    const pwChange = await api('/api/auth/password/change', {
+      method: 'POST',
+      token: token2,
+      body: { currentPassword: 'Password123!', newPassword: 'NewPassword456!' }
+    });
+    assert.equal(pwChange.status, 200);
+
+    const revokedOld = await api('/api/auth/me', { token: token1 });
+    assert.equal(revokedOld.status, 401);
+
+    // Dormancy hides account & login auto-reactivates
+    const dormant = await api('/api/account/status', {
+      method: 'POST',
+      token: token2,
+      body: { action: 'dormant', password: 'NewPassword456!' }
+    });
+    assert.equal(dormant.status, 200);
+    assert.equal(dormant.json.status, 'dormant');
+
+    const reactivated = await api('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'linh.vn@example.com', password: 'NewPassword456!' }
+    });
+    assert.equal(reactivated.status, 200);
+    assert.equal(reactivated.json.user.accountStatus, 'active');
+
+    // GDPR/PIPA account deletion anonymizes & blocks future login
+    const deleted = await api('/api/account/status', {
+      method: 'POST',
+      token: reactivated.json.token,
+      body: { action: 'delete', password: 'NewPassword456!' }
+    });
+    assert.equal(deleted.status, 200);
+
+    const loginAfterDelete = await api('/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'linh.vn@example.com', password: 'NewPassword456!' }
+    });
+    assert.equal(loginAfterDelete.status, 401);
+  });
 });

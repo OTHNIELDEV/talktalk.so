@@ -64,6 +64,7 @@ import {
 import { aiInterviewSteps, navItems, photo } from './data';
 import { ttEngine } from './engine/client';
 import { SUPPORTED_LANGUAGES, createTranslator, getLangMeta } from './i18n';
+import { AccountCenter, GlobalAuth } from './components/GlobalMembership';
 import './style.css';
 
 const Icons = {
@@ -2342,14 +2343,15 @@ function App() {
 
   function MeView() {
     const conciergeItems = [
-      ['Sparkles', 'AI 취향 인터뷰 다시하기', 'signup', '프로필 리뉴얼'],
+      ['ShieldCheck', t.accountCenterTitle, 'account', me.emailVerified ? t.emailVerifiedBadge : t.emailUnverifiedBadge],
+      ['Globe', t.globalSignupTab, 'signup', '16+ Countries'],
       ['CircleParking', '무료Pin충전', 'missions', '미션 혜택'],
       ['Ticket', '내 쿠폰', 'coupons', '0장'],
       ['Images', '구매한 앨범', 'albums', '보관함'],
       ['Archive', '콘텐츠보관함', 'storage', ''],
       ['Gift', '친구초대', 'invite', '2000P'],
       ['CircleHelp', '고객센터', 'support', ''],
-      ['Settings', '설정', 'settings', '']
+      ['Settings', t.settingsTitle, 'settings', '']
     ];
 
     return (
@@ -2366,7 +2368,9 @@ function App() {
           <div className="member-pass">
             <div className="member-pass-bg" />
             <div className="member-pass-top">
-              <span className="tier-pill">✦ GOLD MEMBER</span>
+              <span className="tier-pill">
+                ✦ {(me.membershipTier || 'free').toUpperCase()} · {me.countryCode || 'KR'}
+              </span>
               {iconButton('Pencil', '프로필 편집', () => go('edit-profile'), 'glass-circle sm', 14)}
             </div>
             <div className="member-pass-id">
@@ -2374,12 +2378,15 @@ function App() {
                 <Icon name="UserRound" size={28} />
               </div>
               <div>
-                <h2>{me.name}</h2>
+                <h2 className="me-name-row">
+                  {me.name}
+                  {me.emailVerified && <Icon name="BadgeCheck" size={16} className="verified-icon" />}
+                </h2>
                 <p>
-                  ♂ {me.age}세 · {me.region}
+                  {me.gender === 'female' ? '♀' : '♂'} {me.age}세 · {me.region}
                 </p>
                 <small>
-                  ID · {me.handle} · {me.mood || '차분한 심야 톤'}
+                  @{me.handle} · {me.email || me.mood || '차분한 심야 톤'}
                 </small>
               </div>
             </div>
@@ -2501,17 +2508,15 @@ function App() {
             </select>
           </label>
           {[
-            ['Phone', '휴대폰 번호 변경'],
-            ['Mail', '이메일 등록 및 변경'],
-            ['KeyRound', '비밀번호 변경']
-          ].map(([icon, label]) => (
+            ['ShieldCheck', t.accountCenterTitle, 'account'],
+            ['Mail', `${t.emailLabel} · ${me.emailVerified ? t.emailVerifiedBadge : t.emailUnverifiedBadge}`, 'account'],
+            ['KeyRound', t.changePasswordTitle, 'account']
+          ].map(([icon, label, target]) => (
             <button
               type="button"
               key={label}
               className="setting-row"
-              onClick={() =>
-                showUnavailable(label, '본인인증(SMS/이메일) 공급자 연결 후 사용할 수 있어요.')
-              }
+              onClick={() => go(target)}
             >
               <Icon name={icon} size={18} />
               <span>{label}</span>
@@ -2525,7 +2530,7 @@ function App() {
             onClick={async () => {
               await ttEngine.logout().catch(() => {});
               showToast('세션을 안전하게 폐기하고 로그아웃했어요.');
-              go('welcome');
+              go('login');
             }}
           >
             <Icon name="LogOut" size={18} />
@@ -2535,21 +2540,19 @@ function App() {
           <button
             type="button"
             className="setting-row"
-            onClick={() => showUnavailable('휴면하기', '계정 휴면은 운영 정책 연동 후 지원됩니다.')}
+            onClick={() => go('account')}
           >
             <Icon name="Moon" size={18} />
-            <span>휴면하기</span>
+            <span>{t.dormantBtn}</span>
             <Icon name="ChevronRight" size={16} />
           </button>
           <button
             type="button"
             className="setting-row"
-            onClick={() =>
-              showUnavailable('회원탈퇴', '탈퇴 시 개인정보 파기 파이프라인 연동 후 지원됩니다.')
-            }
+            onClick={() => go('account')}
           >
             <Icon name="CircleMinus" size={18} />
-            <span>회원탈퇴</span>
+            <span>{t.deleteAccountBtn}</span>
             <Icon name="ChevronRight" size={16} />
           </button>
         </div>
@@ -2923,10 +2926,10 @@ function App() {
   const quickShortcuts = [
     ['inbox', t.shortcutInbox],
     ['chat/r-mutual-demo', t.mutualVerifyTag],
+    ['signup', t.globalSignupTab],
+    ['account', t.accountCenterTitle],
     ['home', t.shortcutHome],
-    [me.gender === 'female' ? 'chat/r-female-m-3' : 'chat/6', t.shortcutGlobal],
-    ['blind', t.shortcutBlind],
-    ['signup', t.shortcutOnboarding]
+    ['blind', t.shortcutBlind]
   ];
 
   const navLabelMap = {
@@ -3063,20 +3066,37 @@ function App() {
             ? SearchView()
             : view === 'edit-profile'
             ? <EditProfile {...{ me, setMe, showToast, go, pageHeader }} />
+            : view === 'account'
+            ? (
+                <AccountCenter
+                  {...{
+                    me,
+                    setMe,
+                    t,
+                    pageHeader,
+                    showToast,
+                    go
+                  }}
+                />
+              )
             : view === 'welcome'
             ? WelcomeView()
             : ['login', 'signup', 'recover'].includes(view)
             ? (
-                <Auth
+                <GlobalAuth
                   {...{
                     view,
+                    t,
+                    settings,
+                    selectLanguage,
                     pageHeader,
                     showUnavailable,
                     showToast,
                     go,
                     me,
                     setMe,
-                    hydrateSession
+                    hydrateSession,
+                    Wordmark
                   }}
                 />
               )

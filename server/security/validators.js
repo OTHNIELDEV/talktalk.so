@@ -7,6 +7,27 @@ export function cleanText(value, maxLen = 2000) {
     .slice(0, maxLen);
 }
 
+const COUNTRY_CODES = [
+  'KR',
+  'US',
+  'JP',
+  'VN',
+  'CN',
+  'PH',
+  'SG',
+  'GB',
+  'AU',
+  'TH',
+  'TW',
+  'CA',
+  'DE',
+  'FR',
+  'ID',
+  'MY'
+];
+
+const CURRENT_YEAR = new Date().getFullYear();
+
 export const signupSchema = z.object({
   handle: z
     .string()
@@ -14,26 +35,75 @@ export const signupSchema = z.object({
     .min(3, '아이디는 3자 이상이어야 합니다.')
     .max(24, '아이디는 24자 이하여야 합니다.')
     .regex(/^[a-zA-Z0-9._-]+$/, '아이디는 영문, 숫자, ., _, - 만 사용할 수 있습니다.'),
+  email: z
+    .string()
+    .trim()
+    .email('올바른 이메일 주소를 입력해주세요.')
+    .max(120)
+    .optional()
+    .or(z.literal('')),
   password: z.string().min(6, '비밀번호는 6자 이상이어야 합니다.').max(128),
   name: z.string().trim().min(1).max(16).optional(),
   gender: z.enum(['male', 'female']).optional(),
-  age: z.coerce.number().int().min(19).max(100).optional(),
+  age: z.coerce.number().int().min(19, '만 19세 이상만 가입할 수 있습니다.').max(100).optional(),
+  birthYear: z.coerce
+    .number()
+    .int()
+    .min(1925)
+    .max(CURRENT_YEAR - 19, '만 19세 이상 성인만 가입할 수 있습니다.')
+    .optional(),
+  countryCode: z.enum(COUNTRY_CODES).optional(),
+  language: z.enum(['한국어', 'English', '日本語', 'Tiếng Việt', '中文']).optional(),
+  timezone: z.string().trim().min(2).max(60).optional(),
   region: z.string().trim().min(2).max(40).optional(),
   bio: z.string().max(300).optional(),
-  mood: z.string().max(40).optional()
+  mood: z.string().max(40).optional(),
+  termsAccepted: z.boolean().optional(),
+  privacyAccepted: z.boolean().optional(),
+  marketingOptIn: z.boolean().optional()
 });
 
-export const loginSchema = z.object({
-  handle: z.string().trim().min(3).max(40),
-  password: z.string().min(6).max(128)
-});
+export const loginSchema = z
+  .object({
+    handle: z.string().trim().min(3).max(120).optional(),
+    identifier: z.string().trim().min(3).max(120).optional(),
+    password: z.string().min(6, '비밀번호는 6자 이상이어야 합니다.').max(128)
+  })
+  .refine((d) => Boolean(d.identifier || d.handle), {
+    message: '아이디 또는 이메일을 입력해주세요.'
+  });
 
 export const profileUpdateSchema = z.object({
   name: z.string().trim().min(1).max(16),
   age: z.coerce.number().int().min(19).max(100),
   region: z.string().trim().min(2).max(40),
   bio: z.string().max(300),
-  mood: z.string().max(40).optional()
+  mood: z.string().max(40).optional(),
+  gender: z.enum(['male', 'female']).optional(),
+  countryCode: z.enum(COUNTRY_CODES).optional(),
+  timezone: z.string().trim().min(2).max(60).optional(),
+  email: z.string().trim().email('올바른 이메일 주소를 입력해주세요.').max(120).optional().or(z.literal(''))
+});
+
+export const verifyEmailConfirmSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, '6자리 숫자 인증 코드를 입력해주세요.')
+});
+
+export const passwordChangeSchema = z.object({
+  currentPassword: z.string().min(6).max(128),
+  newPassword: z
+    .string()
+    .min(8, '새 비밀번호는 8자 이상이어야 합니다.')
+    .max(128)
+    .regex(/(?=.*[A-Za-z])(?=.*\d)/, '새 비밀번호는 영문과 숫자를 모두 포함해야 합니다.')
+});
+
+export const accountStatusSchema = z.object({
+  action: z.enum(['dormant', 'delete']),
+  password: z.string().min(6, '본인 확인을 위해 비밀번호를 입력해주세요.').max(128)
 });
 
 export const settingsUpdateSchema = z.object({

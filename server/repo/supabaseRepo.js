@@ -7,9 +7,20 @@ function mapUser(row) {
   return {
     id: row.id,
     handle: row.handle,
+    email: row.email || '',
     name: row.name,
     gender: row.gender || 'female',
     age: row.age,
+    birthYear: row.birth_year || null,
+    countryCode: row.country_code || 'KR',
+    preferredLanguage: row.preferred_language || '한국어',
+    timezone: row.timezone || 'Asia/Seoul',
+    membershipTier: row.membership_tier || 'free',
+    emailVerified: Boolean(row.email_verified),
+    accountStatus: row.account_status || 'active',
+    termsAcceptedAt: row.terms_accepted_at || null,
+    privacyAcceptedAt: row.privacy_accepted_at || null,
+    marketingOptIn: Boolean(row.marketing_opt_in),
     region: row.region,
     distance: row.distance || '2.5km',
     bio: row.bio || '',
@@ -270,9 +281,36 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
 
     async findUserByHandle(handle) {
       await ensureSeeded();
-      const { data } = await sb.from('tt_users').select('*').ilike('handle', handle).maybeSingle();
+      const { data } = await sb
+        .from('tt_users')
+        .select('*')
+        .ilike('handle', handle)
+        .neq('account_status', 'deleted')
+        .maybeSingle();
       if (!data) return null;
       return { ...mapUser(data), passwordHash: data.password_hash };
+    },
+
+    async findUserByEmail(email) {
+      if (!email) return null;
+      await ensureSeeded();
+      const { data } = await sb
+        .from('tt_users')
+        .select('*')
+        .ilike('email', email)
+        .neq('account_status', 'deleted')
+        .maybeSingle();
+      if (!data) return null;
+      return { ...mapUser(data), passwordHash: data.password_hash };
+    },
+
+    async findUserByIdentifier(identifier) {
+      await ensureSeeded();
+      if (identifier.includes('@')) {
+        const byEmail = await this.findUserByEmail(identifier);
+        if (byEmail) return byEmail;
+      }
+      return this.findUserByHandle(identifier);
     },
 
     async findUserById(id) {
@@ -281,17 +319,53 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
       return mapUser(data);
     },
 
-    async createUser({ handle, passwordHash, name, gender = 'male', age = 27, region = '서울특별시 성동구', bio = '', mood = '차분한 심야 톤' }) {
+    async findUserWithPasswordById(id) {
+      await ensureSeeded();
+      const { data } = await sb.from('tt_users').select('*').eq('id', id).maybeSingle();
+      if (!data) return null;
+      return { ...mapUser(data), passwordHash: data.password_hash };
+    },
+
+    async createUser({
+      handle,
+      email = null,
+      passwordHash,
+      name,
+      gender = 'male',
+      age = 27,
+      birthYear = null,
+      countryCode = 'KR',
+      preferredLanguage = '한국어',
+      timezone = 'Asia/Seoul',
+      region = '서울특별시 성동구',
+      bio = '',
+      mood = '차분한 심야 톤',
+      termsAcceptedAt = null,
+      privacyAcceptedAt = null,
+      marketingOptIn = false
+    }) {
       await ensureSeeded();
       const id = randomId('u-');
+      const now = new Date().toISOString();
       const imageIdx = gender === 'female' ? 5 : 11;
       const { error } = await sb.from('tt_users').insert({
         id,
         handle,
+        email: email || null,
         password_hash: passwordHash,
         name: name || handle,
         gender,
         age,
+        birth_year: birthYear,
+        country_code: countryCode,
+        preferred_language: preferredLanguage,
+        timezone,
+        membership_tier: 'free',
+        email_verified: false,
+        account_status: 'active',
+        terms_accepted_at: termsAcceptedAt || now,
+        privacy_accepted_at: privacyAcceptedAt || now,
+        marketing_opt_in: Boolean(marketingOptIn),
         region,
         bio,
         mood,
@@ -301,7 +375,11 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
         active_text: '방금 접속'
       });
       if (error) throw new Error(error.message);
-      await sb.from('tt_user_settings').insert({ user_id: id, translate: true });
+      await sb.from('tt_user_settings').insert({
+        user_id: id,
+        translate: true,
+        language: preferredLanguage
+      });
       const starterPersonas = (gender === 'female' ? MALE_SEED_PERSONAS : SEED_PERSONAS).slice(0, 2);
       for (const p of starterPersonas) {
         const roomId = randomId('r-');
@@ -320,22 +398,137 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
       return this.findUserById(id);
     },
 
-    async updateUserProfile(userId, { name, age, region, bio, mood }) {
+    async updateUserProfile(userId, { name, age, region, bio, mood, gender, countryCode, timezone, email }) {
+      const current = await this.findUserById(userId);
       const patch = { name, age, region, bio };
       if (mood) patch.mood = mood;
+      if (gender) patch.gender = gender;
+      if (countryCode) patch.country_code = countryCode;
+      if (timezone) patch.timezone = timezone;
+      if (email !== undefined) {
+        patch.email = email || null;
+        if (email !== (current?.email || '')) patch.email_verified = false;
+      }
       await sb.from('tt_users').update(patch).eq('id', userId);
       return this.findUserById(userId);
     },
 
-    async createSession({ userId, tokenHash, expiresAt }) {
+    async setEmailVerificationCode(userId, codeHash, expiresAt) {
+      await sb
+        .from('tt_users')
+        .update({ verification_code_hash: codeHash, verification_expires_at: expiresAt })
+        .eq('id', userId);
+    },
+
+    async verifyEmailCode(userId, codeHash) {
+      const { data } = await sb
+        .from('tt_users')
+        .select('verification_code_hash, verification_expires_at')
+        .eq('id', userId)
+        .maybeSingle();
+      if (!data || !data.verification_code_hash) return { ok: false, reason: 'NO_CODE' };
+      if (new Date(data.verification_expires_at).getTime() < Date.now()) {
+        return { ok: false, reason: 'EXPIRED' };
+      }
+      if (data.verification_code_hash !== codeHash) return { ok: false, reason: 'MISMATCH' };
+      await sb
+        .from('tt_users')
+        .update({
+          email_verified: true,
+          verification_code_hash: null,
+          verification_expires_at: null
+        })
+        .eq('id', userId);
+      return { ok: true, user: await this.findUserById(userId) };
+    },
+
+    async updatePasswordHash(userId, passwordHash) {
+      await sb.from('tt_users').update({ password_hash: passwordHash }).eq('id', userId);
+    },
+
+    async setAccountStatus(userId, status) {
+      const now = new Date().toISOString();
+      if (status === 'deleted') {
+        const anonHandle = `deleted_${userId.slice(-8)}_${Date.now().toString(36)}`;
+        await sb
+          .from('tt_users')
+          .update({
+            account_status: 'deleted',
+            handle: anonHandle,
+            email: null,
+            name: '탈퇴한 회원',
+            bio: '',
+            online: false,
+            email_verified: false,
+            verification_code_hash: null
+          })
+          .eq('id', userId);
+        await sb
+          .from('tt_sessions')
+          .update({ revoked_at: now })
+          .eq('user_id', userId)
+          .is('revoked_at', null);
+      } else {
+        await sb
+          .from('tt_users')
+          .update({ account_status: status, online: status === 'active' })
+          .eq('id', userId);
+        if (status === 'dormant') {
+          await sb
+            .from('tt_sessions')
+            .update({ revoked_at: now })
+            .eq('user_id', userId)
+            .is('revoked_at', null);
+        }
+      }
+      return this.findUserById(userId);
+    },
+
+    async createSession({ userId, tokenHash, expiresAt, deviceLabel = 'Web Browser' }) {
       const id = randomId('s-');
       await sb.from('tt_sessions').insert({
         id,
         user_id: userId,
         token_hash: tokenHash,
+        device_label: deviceLabel,
         expires_at: expiresAt
       });
       return id;
+    },
+
+    async listActiveSessions(userId) {
+      const nowIso = new Date().toISOString();
+      const { data } = await sb
+        .from('tt_sessions')
+        .select('id, token_hash, device_label, expires_at, created_at')
+        .eq('user_id', userId)
+        .is('revoked_at', null)
+        .gt('expires_at', nowIso)
+        .order('created_at', { ascending: false });
+      return (data || []).map((r) => ({
+        id: r.id,
+        tokenHash: r.token_hash,
+        deviceLabel: r.device_label || 'Web Browser',
+        expiresAt: r.expires_at,
+        createdAt: r.created_at
+      }));
+    },
+
+    async revokeSessionById(userId, sessionId) {
+      await sb
+        .from('tt_sessions')
+        .update({ revoked_at: new Date().toISOString() })
+        .eq('id', sessionId)
+        .eq('user_id', userId);
+    },
+
+    async revokeOtherSessions(userId, keepTokenHash) {
+      await sb
+        .from('tt_sessions')
+        .update({ revoked_at: new Date().toISOString() })
+        .eq('user_id', userId)
+        .neq('token_hash', keepTokenHash)
+        .is('revoked_at', null);
     },
 
     async findActiveSessionByTokenHash(tokenHash) {
@@ -445,6 +638,7 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
         .from('tt_users')
         .select('*')
         .eq('gender', targetGender)
+        .eq('account_status', 'active')
         .order('is_persona', { ascending: false })
         .order('created_at', { ascending: true });
       return (data || []).filter((u) => !excluded.has(u.id)).map(mapUser);
