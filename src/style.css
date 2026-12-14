@@ -4898,7 +4898,11 @@ em {
   }
   .floating-dock,
   .profile-actions {
+    position: fixed;
+    left: 16px;
+    right: 16px;
     bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    z-index: 40;
   }
   .composer {
     bottom: calc(14px + env(safe-area-inset-bottom, 0px));

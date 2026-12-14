@@ -1,32 +1,78 @@
 import SwiftUI
-import WebKit
 
 @main
 struct TalkTalkApp: App {
+    @StateObject private var appState = AppState()
+
     var body: some Scene {
         WindowGroup {
             TalkTalkRootView()
+                .environmentObject(appState)
                 .preferredColorScheme(.light)
+                .tint(TTTheme.red)
         }
     }
 }
 
 struct TalkTalkRootView: View {
-    @State private var isLoaded = false
-    private let appURL = URL(string: "https://talktalk-yen.vercel.app/#inbox")!
+    @EnvironmentObject var app: AppState
 
     var body: some View {
-        ZStack {
-            Color(red: 0.980, green: 0.976, blue: 0.969)
-                .ignoresSafeArea()
-
-            TalkTalkWebView(url: appURL, isLoaded: $isLoaded)
-                .ignoresSafeArea()
-
-            if !isLoaded {
+        ZStack(alignment: .top) {
+            if app.isBooting {
                 EditorialSplashView()
-                    .transition(.opacity.animation(.easeOut(duration: 0.35)))
+            } else {
+                TabView(selection: $app.selectedTab) {
+                    InboxTabView()
+                        .tabItem {
+                            Label(app.dict.navChats, systemImage: "bubble.left.and.bubble.right.fill")
+                        }
+                        .badge(app.unreadCount)
+                        .tag(0)
+
+                    DiscoverTabView()
+                        .tabItem {
+                            Label(app.dict.navDiscover, systemImage: "sparkles")
+                        }
+                        .tag(1)
+
+                    BlindTabView()
+                        .tabItem {
+                            Label(app.dict.navBlind, systemImage: "shuffle")
+                        }
+                        .tag(2)
+
+                    SavedTabView()
+                        .tabItem {
+                            Label(app.dict.navSaved, systemImage: "heart.fill")
+                        }
+                        .tag(3)
+
+                    MeTabView()
+                        .tabItem {
+                            Label(app.dict.navMy, systemImage: "person.crop.circle.fill")
+                        }
+                        .tag(4)
+                }
+                .tint(TTTheme.red)
             }
+
+            if let msg = app.toast {
+                Text(msg)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(TTTheme.ink.opacity(0.92))
+                    .clipShape(Capsule())
+                    .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                    .padding(.top, 12)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(99)
+            }
+        }
+        .task {
+            await app.bootstrap()
         }
     }
 }
@@ -35,10 +81,7 @@ struct EditorialSplashView: View {
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [
-                    Color(red: 0.82, green: 0.10, blue: 0.22),
-                    Color(red: 0.64, green: 0.06, blue: 0.16)
-                ],
+                colors: [TTTheme.red, TTTheme.redDeep],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -47,97 +90,18 @@ struct EditorialSplashView: View {
             VStack(spacing: 14) {
                 Text("tt.")
                     .font(.system(size: 74, weight: .regular, design: .serif))
-                    .foregroundColor(Color(red: 0.98, green: 0.976, blue: 0.969))
+                    .foregroundColor(TTTheme.bg)
                     .tracking(-2)
 
-                Text("TALKTALK.SO · GLOBAL AI LOUNGE")
+                Text("TALKTALK.SO · NATIVE SWIFTUI")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color.white.opacity(0.78))
+                    .foregroundColor(.white.opacity(0.8))
                     .tracking(2.4)
+
+                ProgressView()
+                    .tint(.white)
+                    .padding(.top, 12)
             }
-        }
-    }
-}
-
-struct TalkTalkWebView: UIViewRepresentable {
-    let url: URL
-    @Binding var isLoaded: Bool
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(isLoaded: $isLoaded)
-    }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
-        config.allowsInlineMediaPlayback = true
-        config.defaultWebpagePreferences.allowsContentJavaScript = true
-
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.navigationDelegate = context.coordinator
-        webView.uiDelegate = context.coordinator
-        webView.allowsBackForwardNavigationGestures = true
-        webView.isOpaque = false
-        webView.backgroundColor = UIColor(red: 0.980, green: 0.976, blue: 0.969, alpha: 1.0)
-        webView.scrollView.backgroundColor = UIColor(red: 0.980, green: 0.976, blue: 0.969, alpha: 1.0)
-        webView.scrollView.contentInsetAdjustmentBehavior = .never
-        webView.scrollView.bounces = true
-
-        let refresh = UIRefreshControl()
-        refresh.tintColor = UIColor(red: 0.831, green: 0.110, blue: 0.227, alpha: 1.0)
-        refresh.addTarget(context.coordinator, action: #selector(Coordinator.handleRefresh(_:)), for: .valueChanged)
-        webView.scrollView.refreshControl = refresh
-        context.coordinator.webView = webView
-
-        let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        WKWebsiteDataStore.default().removeData(
-            ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeServiceWorkerRegistrations],
-            modifiedSince: Date(timeIntervalSince1970: 0)
-        ) {
-            webView.load(req)
-        }
-        return webView
-    }
-
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        @Binding var isLoaded: Bool
-        weak var webView: WKWebView?
-
-        init(isLoaded: Binding<Bool>) {
-            _isLoaded = isLoaded
-        }
-
-        @objc func handleRefresh(_ sender: UIRefreshControl) {
-            webView?.reload()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                sender.endRefreshing()
-            }
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                withAnimation(.easeOut(duration: 0.35)) {
-                    self.isLoaded = true
-                }
-            }
-        }
-
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            self.isLoaded = true
-        }
-
-        func webView(
-            _ webView: WKWebView,
-            createWebViewWith configuration: WKWebViewConfiguration,
-            for navigationAction: WKNavigationAction,
-            windowFeatures: WKWindowFeatures
-        ) -> WKWebView? {
-            if let targetUrl = navigationAction.request.url {
-                webView.load(URLRequest(url: targetUrl))
-            }
-            return nil
         }
     }
 }

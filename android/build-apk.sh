@@ -22,7 +22,7 @@ mkdir -p "$OUT/res_flat" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
 javac --release 11 -cp "$PLAT" -d "$OUT/classes" \
   "$OUT/gen/so/talktalk/app/R.java" \
-  "$ROOT/android/app/src/main/java/so/talktalk/app/MainActivity.java"
+  $(find "$ROOT/android/app/src/main/java" -name "*.java")
 
 "$BT/d8" --lib "$PLAT" --min-api 26 --output "$OUT/dex" $(find "$OUT/classes" -name "*.class")
 
