@@ -24,7 +24,7 @@ public final class ImageLoader {
             return value.getByteCount();
         }
     };
-    private static final ExecutorService POOL = Executors.newFixedThreadPool(4);
+    private static final ExecutorService POOL = Executors.newFixedThreadPool(6);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     public static void load(ImageView view, String urlStr, boolean circle, float radiusPx) {
@@ -39,10 +39,14 @@ public final class ImageLoader {
         POOL.execute(() -> {
             try {
                 HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(12000);
+                conn.setUseCaches(true);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(10000);
                 try (InputStream is = conn.getInputStream()) {
-                    Bitmap raw = BitmapFactory.decodeStream(is);
+                    BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inSampleSize = circle ? 2 : 1;
+                    opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                    Bitmap raw = BitmapFactory.decodeStream(is, null, opts);
                     if (raw == null) return;
                     Bitmap styled = circle ? toCircle(raw) : (radiusPx > 0 ? toRounded(raw, radiusPx) : raw);
                     CACHE.put(key, styled);

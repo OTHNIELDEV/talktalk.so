@@ -1,5 +1,7 @@
 node_modules
 img
 server/data
+ios
+android
 .env
 .env.local

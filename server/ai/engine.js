@@ -2,6 +2,8 @@ import { config } from '../config.js';
 import { BLIND_HOST_QUESTIONS } from '../seedData.js';
 import { sanitizeForPrompt } from '../security/pii.js';
 
+const translationCache = new Map();
+
 export const LANG_META = {
   ko: { code: 'KO', label: '한국어' },
   en: { code: 'EN', label: 'English' },
@@ -387,6 +389,10 @@ export async function translateWithNuance({ text, partner, targetLang = 'ko', so
 
   const pair = `${LANG_META[detected]?.code || 'AUTO'} → ${LANG_META[effectiveTarget]?.code || 'KO'}`;
 
+  const cacheKey = `${detected}|${effectiveTarget}|${safeText}`;
+  const cached = translationCache.get(cacheKey);
+  if (cached) return cached;
+
   const geminiOut = await callGeminiText(
     `You are talktalk.so Global AI Auto-Translator for international chat. Translate the user's message naturally from ${
       LANG_META[detected]?.label || 'source'
@@ -396,13 +402,19 @@ export async function translateWithNuance({ text, partner, targetLang = 'ko', so
     safeText
   );
   if (geminiOut) {
-    return {
+    const out = {
       translated: geminiOut.slice(0, 200),
       sourceLang: detected,
       targetLang: effectiveTarget,
       pair,
       source: 'gemini'
     };
+    if (translationCache.size >= 500) {
+      const oldestKey = translationCache.keys().next().value;
+      if (oldestKey) translationCache.delete(oldestKey);
+    }
+    translationCache.set(cacheKey, out);
+    return out;
   }
 
   const lower = safeText.toLowerCase();

@@ -67,6 +67,9 @@ struct TTSessionPayload: Codable {
     let likes: [String]?
     let blocked: [String]?
     let token: String?
+    let people: [TTUser]?
+    let rooms: [TTRoom]?
+    let health: TTHealth?
 }
 
 struct TTHealth: Codable {

@@ -290,6 +290,21 @@ function App() {
     setSettings(effectiveSettings);
     setLikes(sessionPayload.likes || []);
     setBlockedIds(sessionPayload.blocked || []);
+    if (sessionPayload.health) setEngineInfo(sessionPayload.health);
+
+    if (Array.isArray(sessionPayload.people) && Array.isArray(sessionPayload.rooms)) {
+      setPeopleList(sessionPayload.people);
+      setRooms(sessionPayload.rooms);
+      // Secondary feeds load non-blocking in background so chat inbox renders immediately
+      Promise.all([ttEngine.getTodayPosts().catch(() => null), ttEngine.getBlocks().catch(() => null)]).then(
+        ([todayRes, blkRes]) => {
+          if (todayRes?.posts) setTodayPosts(todayRes.posts);
+          if (blkRes?.users) setBlockedUsers(blkRes.users);
+        }
+      );
+      return;
+    }
+
     const [disc, roomRes, todayRes, blkRes] = await Promise.all([
       ttEngine.getDiscovery(),
       ttEngine.listRooms(),
@@ -307,18 +322,15 @@ function App() {
     let alive = true;
     async function boot() {
       try {
-        const health = await ttEngine.health().catch(() => null);
-        if (alive && health) setEngineInfo(health);
-
         const urlPersona = new URLSearchParams(window.location.search).get('persona');
         let session = null;
         if (urlPersona === 'female' || urlPersona === 'male') {
-          session = await ttEngine.demoLogin(urlPersona, { tabScoped: true });
+          session = await ttEngine.demoLogin(urlPersona, { tabScoped: true, includeBootstrap: true });
         } else {
           try {
-            session = await ttEngine.me();
+            session = await ttEngine.bootstrap();
           } catch {
-            session = await ttEngine.demoLogin('male');
+            session = await ttEngine.demoLogin('male', { includeBootstrap: true });
           }
         }
         if (alive && session) {

@@ -139,12 +139,14 @@ export function createAuthGuard(repo) {
         res.status(401).json({ error: '세션이 만료되었거나 유효하지 않습니다.', code: 'INVALID_SESSION' });
         return;
       }
-      const session = await repo.findActiveSessionByTokenHash(sha256(token));
+      const [session, user] = await Promise.all([
+        repo.findActiveSessionByTokenHash(sha256(token)),
+        repo.findUserById(payload.uid)
+      ]);
       if (!session) {
         res.status(401).json({ error: '폐기된 세션입니다. 다시 로그인해 주세요.', code: 'SESSION_REVOKED' });
         return;
       }
-      const user = await repo.findUserById(payload.uid);
       if (!user) {
         res.status(401).json({ error: '계정을 찾을 수 없습니다.', code: 'USER_NOT_FOUND' });
         return;

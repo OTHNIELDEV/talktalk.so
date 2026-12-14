@@ -86,6 +86,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        System.setProperty("java.net.preferIPv4Stack", "true");
+        System.setProperty("http.keepAlive", "true");
+        System.setProperty("http.maxConnections", "8");
+        try {
+            if (android.net.http.HttpResponseCache.getInstalled() == null) {
+                android.net.http.HttpResponseCache.install(
+                        new java.io.File(getCacheDir(), "ttso_http_cache"),
+                        32L * 1024 * 1024
+                );
+            }
+        } catch (Exception ignored) {}
         api = new ApiClient(this);
         language = api.getSavedLang();
 
@@ -164,13 +175,29 @@ public class MainActivity extends Activity {
     // =========================================================================
 
     private void bootstrap() {
+        // 1. Instant warm-cache launch (0ms splash on returning opens!)
+        boolean hadWarmCache = false;
+        String cachedJson = api.loadSnapshot();
+        if (cachedJson != null && !cachedJson.isEmpty()) {
+            try {
+                JSONObject snap = new JSONObject(cachedJson);
+                hydrateInMemory(snap);
+                if (!people.isEmpty() || !rooms.isEmpty()) {
+                    hadWarmCache = true;
+                    renderCurrentScreen();
+                    hideSplash();
+                }
+            } catch (Exception ignored) {}
+        }
+        final boolean warm = hadWarmCache;
+
+        // 2. Single-roundtrip live sync from /api/bootstrap or /api/auth/demo?includeBootstrap=true
         io.execute(() -> {
             try {
-                try { health = api.health(); } catch (Exception ignored) {}
                 JSONObject session;
                 if (!api.getToken().isEmpty()) {
                     try {
-                        session = api.me();
+                        session = api.bootstrap();
                     } catch (Exception e) {
                         session = api.demoLogin("male");
                     }
@@ -179,41 +206,78 @@ public class MainActivity extends Activity {
                 }
                 applySessionSync(session);
                 ui.post(() -> {
-                    renderCurrentScreen();
+                    if (activeRoomId == null && activeProfile == null) {
+                        renderCurrentScreen();
+                    }
                     hideSplash();
                 });
             } catch (Exception e) {
                 ui.post(() -> {
                     hideSplash();
-                    toast("연결 오류: " + e.getMessage());
-                    renderCurrentScreen();
+                    if (!warm) {
+                        toast("연결 오류: " + e.getMessage());
+                        renderCurrentScreen();
+                    }
                 });
             }
         });
     }
 
-    private void applySessionSync(JSONObject session) throws Exception {
+    private void hydrateInMemory(JSONObject session) {
         me = session.optJSONObject("user");
-        JSONObject sObj = session.optJSONObject("settings");
-        String saved = api.getSavedLang();
-        if (sObj != null && !saved.equals(sObj.optString("language"))) {
-            try {
-                JSONObject patch = new JSONObject();
-                patch.put("language", saved);
-                patch.put("translate", true);
-                api.updateSettings(patch);
-            } catch (Exception ignored) {}
-        }
-        language = saved;
+        if (session.has("health")) health = session.optJSONObject("health");
+        language = api.getSavedLang();
 
         likes.clear();
         JSONArray lk = session.optJSONArray("likes");
         if (lk != null) {
             for (int i = 0; i < lk.length(); i++) likes.add(lk.optString(i));
         }
+        JSONArray pa = session.optJSONArray("people");
+        if (pa != null) {
+            people.clear();
+            for (int i = 0; i < pa.length(); i++) {
+                JSONObject item = pa.optJSONObject(i);
+                if (item != null) people.add(item);
+            }
+        }
+        JSONArray ra = session.optJSONArray("rooms");
+        if (ra != null) {
+            rooms.clear();
+            for (int i = 0; i < ra.length(); i++) {
+                JSONObject item = ra.optJSONObject(i);
+                if (item != null) rooms.add(item);
+            }
+        }
+    }
 
-        JSONObject disc = api.getDiscovery();
-        JSONObject rms = api.listRooms();
+    private void applySessionSync(JSONObject session) throws Exception {
+        JSONObject sObj = session.optJSONObject("settings");
+        String saved = api.getSavedLang();
+        if (sObj != null && !saved.equals(sObj.optString("language"))) {
+            io.execute(() -> {
+                try {
+                    JSONObject patch = new JSONObject();
+                    patch.put("language", saved);
+                    patch.put("translate", true);
+                    api.updateSettings(patch);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        if (session.has("people") && session.has("rooms")) {
+            hydrateInMemory(session);
+            api.saveSnapshot(session.toString());
+            return;
+        }
+
+        // Fallback for /auth/login or /auth/signup: fetch discovery & rooms in PARALLEL
+        hydrateInMemory(session);
+        java.util.concurrent.Future<JSONObject> fDisc = io.submit(api::getDiscovery);
+        java.util.concurrent.Future<JSONObject> fRms = io.submit(api::listRooms);
+        JSONObject disc = fDisc.get();
+        JSONObject rms = fRms.get();
+
         people.clear();
         JSONArray pa = disc.optJSONArray("people");
         if (pa != null) for (int i = 0; i < pa.length(); i++) people.add(pa.getJSONObject(i));
@@ -221,13 +285,21 @@ public class MainActivity extends Activity {
         rooms.clear();
         JSONArray ra = rms.optJSONArray("rooms");
         if (ra != null) for (int i = 0; i < ra.length(); i++) rooms.add(ra.getJSONObject(i));
+
+        try {
+            session.put("people", pa != null ? pa : new JSONArray());
+            session.put("rooms", ra != null ? ra : new JSONArray());
+            api.saveSnapshot(session.toString());
+        } catch (Exception ignored) {}
     }
 
     private void refreshCollections(boolean silent) {
         io.execute(() -> {
             try {
-                JSONObject disc = api.getDiscovery();
-                JSONObject rms = api.listRooms();
+                java.util.concurrent.Future<JSONObject> fDisc = io.submit(api::getDiscovery);
+                java.util.concurrent.Future<JSONObject> fRms = io.submit(api::listRooms);
+                JSONObject disc = fDisc.get();
+                JSONObject rms = fRms.get();
                 List<JSONObject> nextPeople = new ArrayList<>();
                 JSONArray pa = disc.optJSONArray("people");
                 if (pa != null) for (int i = 0; i < pa.length(); i++) nextPeople.add(pa.getJSONObject(i));

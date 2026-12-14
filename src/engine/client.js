@@ -47,10 +47,14 @@ async function request(path, { method = 'GET', body } = {}) {
 export const ttEngine = {
   health: () => request('/health'),
 
-  // Auth & Session (also syncs per-tab Bearer token for instant iOS WKWebView & multi-tab isolation)
+  // Auth & Session (also syncs per-tab Bearer token for instant multi-tab isolation)
   me: () => request('/auth/me'),
-  demoLogin: async (persona = 'male', { tabScoped = false } = {}) => {
-    const res = await request('/auth/demo', { method: 'POST', body: { persona, tabScoped } });
+  bootstrap: () => request('/bootstrap'),
+  demoLogin: async (persona = 'male', { tabScoped = false, includeBootstrap = true } = {}) => {
+    const res = await request('/auth/demo', {
+      method: 'POST',
+      body: { persona, tabScoped, includeBootstrap }
+    });
     if (res?.token) setTabToken(res.token);
     return res;
   },

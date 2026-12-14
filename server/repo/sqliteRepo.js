@@ -490,6 +490,14 @@ export function createSqliteRepo(dbPath = ':memory:') {
       return mapUser(row);
     },
 
+    async findUsersByIds(ids = []) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      if (!unique.length) return [];
+      const placeholders = unique.map(() => '?').join(',');
+      const rows = db.prepare(`SELECT * FROM tt_users WHERE id IN (${placeholders})`).all(...unique);
+      return rows.map(mapUser);
+    },
+
     async findUserWithPasswordById(id) {
       const row = db.prepare('SELECT * FROM tt_users WHERE id = ?').get(id);
       if (!row) return null;

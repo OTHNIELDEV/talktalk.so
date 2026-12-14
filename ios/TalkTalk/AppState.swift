@@ -24,6 +24,34 @@ final class AppState: ObservableObject {
     @Published var isSwitchingPersona = false
 
     private var toastTask: Task<Void, Never>?
+    private let cacheKey = "ttso_bootstrap_snapshot_v1"
+
+    init() {
+        restoreSnapshot()
+    }
+
+    private func restoreSnapshot() {
+        guard let data = UserDefaults.standard.data(forKey: cacheKey),
+              let snap = try? JSONDecoder().decode(TTSessionPayload.self, from: data) else {
+            return
+        }
+        me = snap.user
+        settings = snap.settings
+        likes = Set(snap.likes ?? [])
+        if let p = snap.people, !p.isEmpty { people = p }
+        if let r = snap.rooms, !r.isEmpty { rooms = r }
+        if let h = snap.health { health = h }
+        // Instant launch: dismiss splash immediately when warm cache is ready
+        if !people.isEmpty || !rooms.isEmpty {
+            isBooting = false
+        }
+    }
+
+    private func saveSnapshot(_ snap: TTSessionPayload) {
+        if let data = try? JSONEncoder().encode(snap) {
+            UserDefaults.standard.set(data, forKey: cacheKey)
+        }
+    }
 
     var dict: TTDict { TTDict.forLanguage(settings.language) }
     var currentLang: TTLangOption {
@@ -47,42 +75,61 @@ final class AppState: ObservableObject {
     }
 
     func bootstrap() async {
-        isBooting = true
+        let hadWarmCache = !people.isEmpty || !rooms.isEmpty
+        if !hadWarmCache { isBooting = true }
         defer { isBooting = false }
-        health = try? await TTApiClient.shared.health()
         do {
             let session: TTSessionPayload
             if KeychainStore.load() != nil {
                 do {
-                    session = try await TTApiClient.shared.me()
+                    session = try await TTApiClient.shared.bootstrap()
                 } catch {
-                    session = try await TTApiClient.shared.demoLogin(persona: "male")
+                    session = try await TTApiClient.shared.demoLogin(persona: "male", includeBootstrap: true)
                 }
             } else {
-                session = try await TTApiClient.shared.demoLogin(persona: "male")
+                session = try await TTApiClient.shared.demoLogin(persona: "male", includeBootstrap: true)
             }
             await hydrate(session)
         } catch {
-            showToast(error.localizedDescription)
+            if !hadWarmCache { showToast(error.localizedDescription) }
         }
     }
 
     func hydrate(_ session: TTSessionPayload) async {
         me = session.user
+        if let h = session.health { health = h }
         let savedLang = UserDefaults.standard.string(forKey: "ttso_lang")
         if let savedLang, savedLang != session.settings.language {
-            if let synced = try? await TTApiClient.shared.updateSettings(["language": savedLang, "translate": true]) {
-                settings = synced
-            } else {
-                var s = session.settings
-                s.language = savedLang
-                settings = s
+            var s = session.settings
+            s.language = savedLang
+            settings = s
+            Task.detached(priority: .utility) {
+                _ = try? await TTApiClient.shared.updateSettings(["language": savedLang, "translate": true])
             }
         } else {
             settings = session.settings
         }
         likes = Set(session.likes ?? [])
-        await refreshCollections()
+
+        if let p = session.people, let r = session.rooms {
+            people = p
+            rooms = r
+            saveSnapshot(session)
+            prefetchAvatars()
+        } else {
+            await refreshCollections()
+        }
+    }
+
+    private func prefetchAvatars() {
+        var urls: [URL] = []
+        for p in people.prefix(10) {
+            if let u = p.imageURL { urls.append(u) }
+        }
+        for r in rooms.prefix(8) {
+            if let u = r.partner?.imageURL { urls.append(u) }
+        }
+        TTImageCache.shared.prefetch(urls: urls)
     }
 
     func refreshCollections() async {
@@ -90,6 +137,19 @@ final class AppState: ObservableObject {
         async let roomsTask = TTApiClient.shared.listRooms()
         if let list = try? await discTask { people = list }
         if let rm = try? await roomsTask { rooms = rm }
+        prefetchAvatars()
+        if let me {
+            saveSnapshot(TTSessionPayload(
+                user: me,
+                settings: settings,
+                likes: Array(likes),
+                blocked: nil,
+                token: nil,
+                people: people,
+                rooms: rooms,
+                health: health
+            ))
+        }
     }
 
     func switchLanguage(_ option: TTLangOption) async {

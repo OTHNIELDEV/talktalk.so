@@ -78,6 +78,14 @@ public final class ApiClient {
         return json;
     }
 
+    public void saveSnapshot(String json) {
+        prefs.edit().putString("bootstrap_snapshot_v1", json).apply();
+    }
+
+    public String loadSnapshot() {
+        return prefs.getString("bootstrap_snapshot_v1", "");
+    }
+
     public JSONObject health() throws Exception {
         return request("/health", "GET", null);
     }
@@ -86,10 +94,15 @@ public final class ApiClient {
         return request("/auth/me", "GET", null);
     }
 
+    public JSONObject bootstrap() throws Exception {
+        return request("/bootstrap", "GET", null);
+    }
+
     public JSONObject demoLogin(String persona) throws Exception {
         JSONObject body = new JSONObject();
         body.put("persona", persona);
         body.put("tabScoped", true);
+        body.put("includeBootstrap", true);
         JSONObject res = request("/auth/demo", "POST", body);
         if (res.has("token")) saveToken(res.optString("token"));
         return res;

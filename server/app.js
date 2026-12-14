@@ -318,20 +318,57 @@ export function createExpressApp(repo, { getWsHub } = {}) {
     try {
       const persona = req.body?.persona === 'female' ? 'female' : 'male';
       const tabScoped = Boolean(req.body?.tabScoped);
-      const handle = persona === 'female' ? 'talktalk_her' : 'talktalk_so';
-      const found = await repo.findUserByHandle(handle);
+      const includeBootstrap = Boolean(req.body?.includeBootstrap);
+      const demoId = persona === 'female' ? 'u-female' : 'u-demo';
+      const found = await repo.findUserById(demoId);
       if (!found) {
         res.status(500).json({ error: '체험 계정을 초기화할 수 없습니다.' });
         return;
       }
-      const { passwordHash: _omit, ...user } = found;
-      const token = await issueSession(res, user, { setCookie: !tabScoped, req });
-      const [settings, likes, blocked] = await Promise.all([
+      const user = found;
+      const tasks = [
+        issueSession(res, user, { setCookie: !tabScoped, req }),
         repo.getSettings(user.id),
         repo.listLikeIds(user.id),
         repo.listBlockedIds(user.id)
+      ];
+      if (includeBootstrap) {
+        tasks.push(repo.listDiscoveryUsers(user.id, user), repo.listRoomsForUser(user.id));
+      }
+      const [token, settings, likes, blocked, rawDiscovery, rawRooms] = await Promise.all(tasks);
+      const payload = { user, settings, likes, blocked, token, mutualRoomId: 'r-mutual-demo' };
+      if (includeBootstrap) {
+        payload.people = (rawDiscovery || []).map((c) => ({ ...c, ...scoreCompatibility(user, c) }));
+        payload.rooms = await buildRoomSummaries(rawRooms || [], user, rawDiscovery || []);
+        payload.health = { ok: true, dbEngine: repo.engineType, aiMode: getAiMode() };
+      }
+      res.json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Single-roundtrip high-speed bootstrap for native iOS/Android & Web
+  app.get('/api/bootstrap', requireAuth, async (req, res, next) => {
+    try {
+      const [settings, likes, blocked, rawDiscovery, rawRooms] = await Promise.all([
+        repo.getSettings(req.user.id),
+        repo.listLikeIds(req.user.id),
+        repo.listBlockedIds(req.user.id),
+        repo.listDiscoveryUsers(req.user.id, req.user),
+        repo.listRoomsForUser(req.user.id)
       ]);
-      res.json({ user, settings, likes, blocked, token, mutualRoomId: 'r-mutual-demo' });
+      const people = (rawDiscovery || []).map((c) => ({ ...c, ...scoreCompatibility(req.user, c) }));
+      const rooms = await buildRoomSummaries(rawRooms || [], req.user, rawDiscovery || []);
+      res.json({
+        user: req.user,
+        settings,
+        likes,
+        blocked,
+        people,
+        rooms,
+        health: { ok: true, dbEngine: repo.engineType, aiMode: getAiMode() }
+      });
     } catch (err) {
       next(err);
     }
@@ -558,7 +595,7 @@ export function createExpressApp(repo, { getWsHub } = {}) {
   // ============================================================
   app.get('/api/discovery', requireAuth, async (req, res, next) => {
     try {
-      const candidates = await repo.listDiscoveryUsers(req.user.id);
+      const candidates = await repo.listDiscoveryUsers(req.user.id, req.user);
       const enriched = candidates.map((c) => ({
         ...c,
         ...scoreCompatibility(req.user, c)
@@ -695,10 +732,10 @@ export function createExpressApp(repo, { getWsHub } = {}) {
   // ============================================================
   // Chat Rooms & Server-Enforced Blind Chat Blur-to-Clear
   // ============================================================
-  async function buildRoomSummary(r, viewerId) {
+  function formatRoomSummarySync(r, viewerUser, userMap) {
     if (r.type === 'blind') {
       const blindState = getBlindHostState(r.hostStep, r.myMessageCount);
-      const mystery = r.mysteryUserId ? await repo.findUserById(r.mysteryUserId) : null;
+      const mystery = r.mysteryUserId ? userMap.get(r.mysteryUserId) || null : null;
       return {
         id: r.id,
         type: 'blind',
@@ -724,7 +761,7 @@ export function createExpressApp(repo, { getWsHub } = {}) {
       };
     }
 
-    const other = r.otherId ? await repo.findUserById(r.otherId) : null;
+    const other = r.otherId ? userMap.get(r.otherId) || null : null;
     return {
       id: r.id,
       type: 'direct',
@@ -739,9 +776,11 @@ export function createExpressApp(repo, { getWsHub } = {}) {
             region: other.region,
             bio: other.bio,
             image: other.image,
+            avatarUrl: other.avatarUrl || null,
             online: other.online,
             activeText: other.activeText,
-            ...scoreCompatibility(await repo.findUserById(viewerId), other)
+            gender: other.gender,
+            ...scoreCompatibility(viewerUser, other)
           }
         : null,
       lastMessage: r.lastMessage
@@ -750,10 +789,28 @@ export function createExpressApp(repo, { getWsHub } = {}) {
     };
   }
 
+  async function buildRoomSummaries(rawRooms, viewerOrId, prefetchedUsers = []) {
+    if (!rawRooms.length) return [];
+    const viewerUser = typeof viewerOrId === 'string' ? await repo.findUserById(viewerOrId) : viewerOrId;
+    const userMap = new Map((prefetchedUsers || []).map((u) => [u.id, u]));
+    const missingIds = [];
+    for (const r of rawRooms) {
+      const pid = r.type === 'blind' ? r.mysteryUserId : r.otherId;
+      if (pid && !userMap.has(pid)) missingIds.push(pid);
+    }
+    if (missingIds.length) {
+      const fetched = typeof repo.findUsersByIds === 'function'
+        ? await repo.findUsersByIds(missingIds)
+        : (await Promise.all([...new Set(missingIds)].map((id) => repo.findUserById(id)))).filter(Boolean);
+      for (const u of fetched) userMap.set(u.id, u);
+    }
+    return rawRooms.map((r) => formatRoomSummarySync(r, viewerUser, userMap));
+  }
+
   app.get('/api/rooms', requireAuth, async (req, res, next) => {
     try {
       const rawRooms = await repo.listRoomsForUser(req.user.id);
-      const rooms = await Promise.all(rawRooms.map((r) => buildRoomSummary(r, req.user.id)));
+      const rooms = await buildRoomSummaries(rawRooms, req.user);
       res.json({ rooms });
     } catch (err) {
       next(err);
@@ -807,23 +864,32 @@ export function createExpressApp(repo, { getWsHub } = {}) {
         return;
       }
       const otherId = room.memberIds.find((id) => id !== req.user.id);
-      if (otherId && (await repo.isBlockedEitherWay(req.user.id, otherId))) {
+      const lookupUserId = room.type === 'blind' ? room.mysteryUserId : otherId;
+      const [blockedEitherWay, rawMessages, mySettings, lookupUser] = await Promise.all([
+        otherId ? repo.isBlockedEitherWay(req.user.id, otherId) : Promise.resolve(false),
+        repo.listMessages(room.id),
+        repo.getSettings(req.user.id),
+        lookupUserId ? repo.findUserById(lookupUserId) : Promise.resolve(null),
+        room.unreadCount > 0 ? repo.markRoomRead(room.id, req.user.id) : Promise.resolve()
+      ]);
+
+      if (blockedEitherWay) {
         res.status(403).json({ error: '차단된 대화방입니다.', code: 'BLOCKED' });
         return;
       }
 
-      await repo.markRoomRead(room.id, req.user.id);
-      const rawMessages = await repo.listMessages(room.id);
       const myMsgCount = rawMessages.filter((m) => m.senderId === req.user.id).length;
+      const userMap = new Map();
+      if (lookupUser) userMap.set(lookupUser.id, lookupUser);
 
-      const summary = await buildRoomSummary(
+      const summary = formatRoomSummarySync(
         { ...room, otherId, unread: false, unreadCount: 0, myMessageCount: myMsgCount, lastMessage: null },
-        req.user.id
+        req.user,
+        userMap
       );
 
-      const mySettings = await repo.getSettings(req.user.id);
       const viewerLang = languageLabelToCode(mySettings.language);
-      const partnerObj = otherId && room.type !== 'blind' ? await repo.findUserById(otherId) : null;
+      const partnerObj = room.type !== 'blind' ? lookupUser : null;
       const partnerSettings =
         otherId && partnerObj && !partnerObj.isPersona ? await repo.getSettings(otherId) : null;
       const partnerLang = partnerSettings?.language

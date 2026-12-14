@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import UIKit
 
 enum KeychainStore {
     private static let service = "so.talktalk.app.session"
@@ -78,8 +79,14 @@ final class TTApiClient {
 
     private init() {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForRequest = 15
         cfg.waitsForConnectivity = true
+        cfg.httpMaximumConnectionsPerHost = 8
+        cfg.urlCache = URLCache(
+            memoryCapacity: 64 * 1024 * 1024,
+            diskCapacity: 256 * 1024 * 1024,
+            diskPath: "ttso_http_cache"
+        )
         session = URLSession(configuration: cfg)
     }
 
@@ -124,11 +131,15 @@ final class TTApiClient {
         try await request("/auth/me")
     }
 
-    func demoLogin(persona: String) async throws -> TTSessionPayload {
+    func bootstrap() async throws -> TTSessionPayload {
+        try await request("/bootstrap")
+    }
+
+    func demoLogin(persona: String, includeBootstrap: Bool = true) async throws -> TTSessionPayload {
         let res: TTSessionPayload = try await request(
             "/auth/demo",
             method: "POST",
-            body: ["persona": persona, "tabScoped": true]
+            body: ["persona": persona, "tabScoped": true, "includeBootstrap": includeBootstrap]
         )
         if let tok = res.token { KeychainStore.save(token: tok) }
         return res
@@ -244,5 +255,49 @@ final class TTApiClient {
 
     func adminOverview() async throws -> TTAdminOverviewResponse {
         try await request("/admin/overview")
+    }
+}
+
+final class TTImageCache {
+    static let shared = TTImageCache()
+    private let cache = NSCache<NSURL, UIImage>()
+    private let session: URLSession
+
+    private init() {
+        cache.countLimit = 120
+        cache.totalCostLimit = 48 * 1024 * 1024
+        let cfg = URLSessionConfiguration.default
+        cfg.urlCache = URLCache(
+            memoryCapacity: 48 * 1024 * 1024,
+            diskCapacity: 160 * 1024 * 1024,
+            diskPath: "ttso_img_cache"
+        )
+        cfg.requestCachePolicy = .returnCacheDataElseLoad
+        cfg.httpMaximumConnectionsPerHost = 8
+        session = URLSession(configuration: cfg)
+    }
+
+    func cached(for url: URL) -> UIImage? {
+        cache.object(forKey: url as NSURL)
+    }
+
+    func load(url: URL) async -> UIImage? {
+        if let hit = cache.object(forKey: url as NSURL) { return hit }
+        var req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
+        req.setValue("image/*", forHTTPHeaderField: "Accept")
+        guard let (data, _) = try? await session.data(for: req), let img = UIImage(data: data) else {
+            return nil
+        }
+        cache.setObject(img, forKey: url as NSURL, cost: data.count)
+        return img
+    }
+
+    func prefetch(urls: [URL]) {
+        for u in urls.prefix(16) {
+            if cache.object(forKey: u as NSURL) != nil { continue }
+            Task.detached(priority: .utility) {
+                _ = await TTImageCache.shared.load(url: u)
+            }
+        }
     }
 }

@@ -321,9 +321,25 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
     },
 
     async findUserById(id) {
-      await ensureSeeded();
       const { data } = await sb.from('tt_users').select('*').eq('id', id).maybeSingle();
-      return mapUser(data);
+      if (data) {
+        seeded = true;
+        return mapUser(data);
+      }
+      if (!seeded) {
+        await ensureSeeded();
+        const { data: retry } = await sb.from('tt_users').select('*').eq('id', id).maybeSingle();
+        return mapUser(retry);
+      }
+      return null;
+    },
+
+    async findUsersByIds(ids = []) {
+      const unique = [...new Set((ids || []).filter(Boolean))];
+      if (!unique.length) return [];
+      await ensureSeeded();
+      const { data } = await sb.from('tt_users').select('*').in('id', unique);
+      return (data || []).map(mapUser);
     },
 
     async findUserWithPasswordById(id) {
@@ -777,25 +793,27 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
       return id;
     },
 
-    async listDiscoveryUsers(viewerId) {
+    async listDiscoveryUsers(viewerId, viewerObj = null) {
       await ensureSeeded();
-      const viewer = await this.findUserById(viewerId);
+      const viewer = viewerObj || (await this.findUserById(viewerId));
       const targetGender = viewer?.gender === 'female' ? 'male' : 'female';
-      const { data: blocks } = await sb
-        .from('tt_blocks')
-        .select('blocker_id, blocked_id')
-        .or(`blocker_id.eq.${viewerId},blocked_id.eq.${viewerId}`);
+      const [{ data: blocks }, { data }] = await Promise.all([
+        sb
+          .from('tt_blocks')
+          .select('blocker_id, blocked_id')
+          .or(`blocker_id.eq.${viewerId},blocked_id.eq.${viewerId}`),
+        sb
+          .from('tt_users')
+          .select('*')
+          .eq('gender', targetGender)
+          .eq('account_status', 'active')
+          .order('is_persona', { ascending: false })
+          .order('created_at', { ascending: true })
+      ]);
       const excluded = new Set([viewerId]);
       for (const b of blocks || []) {
         excluded.add(b.blocker_id === viewerId ? b.blocked_id : b.blocker_id);
       }
-      const { data } = await sb
-        .from('tt_users')
-        .select('*')
-        .eq('gender', targetGender)
-        .eq('account_status', 'active')
-        .order('is_persona', { ascending: false })
-        .order('created_at', { ascending: true });
       return (data || []).filter((u) => !excluded.has(u.id)).map(mapUser);
     },
 
@@ -903,16 +921,13 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
     },
 
     async getRoomForMember(roomId, userId) {
-      const { data: member } = await sb
-        .from('tt_room_members')
-        .select('unread_count, pinned')
-        .eq('room_id', roomId)
-        .eq('user_id', userId)
-        .maybeSingle();
-      if (!member) return null;
-      const { data: room } = await sb.from('tt_rooms').select('*').eq('id', roomId).maybeSingle();
+      const [{ data: room }, { data: allMembers }] = await Promise.all([
+        sb.from('tt_rooms').select('*').eq('id', roomId).maybeSingle(),
+        sb.from('tt_room_members').select('user_id, unread_count, pinned').eq('room_id', roomId)
+      ]);
       if (!room) return null;
-      const { data: allMembers } = await sb.from('tt_room_members').select('user_id').eq('room_id', roomId);
+      const member = (allMembers || []).find((m) => m.user_id === userId);
+      if (!member) return null;
       return {
         id: room.id,
         type: room.type,
@@ -926,31 +941,71 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
     },
 
     async listRoomsForUser(userId) {
-      const { data: memberships } = await sb
-        .from('tt_room_members')
-        .select('room_id, unread_count, pinned, tt_rooms(*)')
-        .eq('user_id', userId)
-        .order('pinned', { ascending: false });
+      const [{ data: memberships }, { data: blocks }] = await Promise.all([
+        sb
+          .from('tt_room_members')
+          .select('room_id, unread_count, pinned, tt_rooms(*)')
+          .eq('user_id', userId)
+          .order('pinned', { ascending: false }),
+        sb
+          .from('tt_blocks')
+          .select('blocker_id, blocked_id')
+          .or(`blocker_id.eq.${userId},blocked_id.eq.${userId}`)
+      ]);
+
+      const validMemberships = (memberships || []).filter((m) => m.tt_rooms);
+      if (!validMemberships.length) return [];
+
+      const blockedSet = new Set();
+      for (const b of blocks || []) {
+        blockedSet.add(b.blocker_id === userId ? b.blocked_id : b.blocker_id);
+      }
+
+      const roomIds = validMemberships.map((m) => m.tt_rooms.id);
+      const blindRoomIds = validMemberships.filter((m) => m.tt_rooms.type === 'blind').map((m) => m.tt_rooms.id);
+
+      const [{ data: allPeers }, { data: recentMsgs }, blindMsgsRes] = await Promise.all([
+        sb.from('tt_room_members').select('room_id, user_id').in('room_id', roomIds),
+        sb
+          .from('tt_messages')
+          .select('id, room_id, sender_id, body, created_at')
+          .in('room_id', roomIds)
+          .order('created_at', { ascending: false })
+          .limit(Math.max(40, roomIds.length * 10)),
+        blindRoomIds.length
+          ? sb
+              .from('tt_messages')
+              .select('room_id')
+              .in('room_id', blindRoomIds)
+              .eq('sender_id', userId)
+          : Promise.resolve({ data: [] })
+      ]);
+
+      const peersByRoom = new Map();
+      for (const p of allPeers || []) {
+        if (!peersByRoom.has(p.room_id)) peersByRoom.set(p.room_id, []);
+        peersByRoom.get(p.room_id).push(p.user_id);
+      }
+
+      const lastMsgByRoom = new Map();
+      for (const msg of recentMsgs || []) {
+        if (!lastMsgByRoom.has(msg.room_id)) {
+          lastMsgByRoom.set(msg.room_id, msg);
+        }
+      }
+
+      const blindCountByRoom = new Map();
+      for (const bm of blindMsgsRes?.data || []) {
+        blindCountByRoom.set(bm.room_id, (blindCountByRoom.get(bm.room_id) || 0) + 1);
+      }
 
       const results = [];
-      for (const m of memberships || []) {
+      for (const m of validMemberships) {
         const r = m.tt_rooms;
-        if (!r) continue;
-        const { data: peers } = await sb.from('tt_room_members').select('user_id').eq('room_id', r.id);
-        const otherId = (peers || []).map((x) => x.user_id).find((id) => id !== userId) || r.mystery_user_id;
-        if (otherId && (await this.isBlockedEitherWay(userId, otherId))) continue;
-        const { data: lastMsg } = await sb
-          .from('tt_messages')
-          .select('*')
-          .eq('room_id', r.id)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        const { count: myMsgCount } = await sb
-          .from('tt_messages')
-          .select('id', { count: 'exact', head: true })
-          .eq('room_id', r.id)
-          .eq('sender_id', userId);
+        const peers = peersByRoom.get(r.id) || [];
+        const otherId = peers.find((id) => id !== userId) || r.mystery_user_id;
+        if (otherId && blockedSet.has(otherId)) continue;
+        const lastMsg = lastMsgByRoom.get(r.id) || null;
         results.push({
           id: r.id,
           type: r.type,
@@ -960,7 +1015,7 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
           unread: m.unread_count > 0,
           unreadCount: m.unread_count,
           pinned: Boolean(m.pinned),
-          myMessageCount: myMsgCount || 0,
+          myMessageCount: blindCountByRoom.get(r.id) || 0,
           lastMessage: lastMsg
             ? {
                 id: lastMsg.id,
@@ -971,6 +1026,13 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
             : null
         });
       }
+
+      results.sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        const ta = a.lastMessage?.createdAt ? Date.parse(a.lastMessage.createdAt) : 0;
+        const tb = b.lastMessage?.createdAt ? Date.parse(b.lastMessage.createdAt) : 0;
+        return tb - ta;
+      });
       return results;
     },
 

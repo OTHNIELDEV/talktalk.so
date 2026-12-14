@@ -28,16 +28,10 @@ struct DiscoverTabView: View {
                     // Editorial Spotlight Hero Card
                     if let hero = app.people.first {
                         ZStack(alignment: .bottomLeading) {
-                            AsyncImage(url: hero.imageURL) { phase in
-                                if case .success(let img) = phase {
-                                    img.resizable().scaledToFill()
-                                } else {
-                                    TTTheme.surfaceMuted
-                                }
-                            }
-                            .frame(height: 390)
-                            .frame(maxWidth: .infinity)
-                            .clipped()
+                            TTCachedImage(url: hero.imageURL)
+                                .frame(height: 390)
+                                .frame(maxWidth: .infinity)
+                                .clipped()
 
                             LinearGradient(
                                 colors: [.clear, Color.black.opacity(0.25), Color.black.opacity(0.86)],
@@ -113,16 +107,10 @@ struct DiscoverTabView: View {
                         ForEach(app.people) { person in
                             let liked = app.likes.contains(person.id)
                             ZStack(alignment: .bottomLeading) {
-                                AsyncImage(url: person.imageURL) { phase in
-                                    if case .success(let img) = phase {
-                                        img.resizable().scaledToFill()
-                                    } else {
-                                        TTTheme.surfaceMuted
-                                    }
-                                }
-                                .frame(height: 220)
-                                .frame(maxWidth: .infinity)
-                                .clipped()
+                                TTCachedImage(url: person.imageURL)
+                                    .frame(height: 220)
+                                    .frame(maxWidth: .infinity)
+                                    .clipped()
 
                                 LinearGradient(
                                     colors: [.clear, Color.black.opacity(0.78)],
@@ -192,16 +180,10 @@ struct ProfileDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ZStack(alignment: .bottomLeading) {
-                    AsyncImage(url: person.imageURL) { phase in
-                        if case .success(let img) = phase {
-                            img.resizable().scaledToFill()
-                        } else {
-                            TTTheme.surfaceMuted
-                        }
-                    }
-                    .frame(height: 410)
-                    .frame(maxWidth: .infinity)
-                    .clipped()
+                    TTCachedImage(url: person.imageURL)
+                        .frame(height: 410)
+                        .frame(maxWidth: .infinity)
+                        .clipped()
 
                     LinearGradient(colors: [.clear, Color.black.opacity(0.82)], startPoint: .center, endPoint: .bottom)
 

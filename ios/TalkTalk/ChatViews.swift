@@ -75,6 +75,32 @@ struct TopBarControls: View {
     }
 }
 
+struct TTCachedImage: View {
+    let url: URL?
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let img = image ?? (url.flatMap { TTImageCache.shared.cached(for: $0) }) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                TTTheme.surfaceMuted
+                    .overlay(Image(systemName: "person.fill").foregroundColor(TTTheme.muted))
+            }
+        }
+        .task(id: url) {
+            guard let url else { return }
+            if let hit = TTImageCache.shared.cached(for: url) {
+                image = hit
+                return
+            }
+            image = await TTImageCache.shared.load(url: url)
+        }
+    }
+}
+
 struct MemberAvatarView: View {
     let url: URL?
     var size: CGFloat = 52
@@ -84,25 +110,17 @@ struct MemberAvatarView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFill()
-                default:
-                    TTTheme.surfaceMuted
-                        .overlay(Image(systemName: "person.fill").foregroundColor(TTTheme.muted))
-                }
-            }
-            .frame(width: size, height: size)
-            .clipShape(Circle())
-            .overlay(
-                Circle().stroke(
-                    ring
-                        ? LinearGradient(colors: [TTTheme.red, TTTheme.red.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        : LinearGradient(colors: [TTTheme.border, TTTheme.border], startPoint: .top, endPoint: .bottom),
-                    lineWidth: ring ? 2.2 : 1
+            TTCachedImage(url: url)
+                .frame(width: size, height: size)
+                .clipShape(Circle())
+                .overlay(
+                    Circle().stroke(
+                        ring
+                            ? LinearGradient(colors: [TTTheme.red, TTTheme.red.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            : LinearGradient(colors: [TTTheme.border, TTTheme.border], startPoint: .top, endPoint: .bottom),
+                        lineWidth: ring ? 2.2 : 1
+                    )
                 )
-            )
 
             if online {
                 Circle()
