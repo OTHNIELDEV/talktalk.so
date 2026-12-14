@@ -16,6 +16,7 @@ export const signupSchema = z.object({
     .regex(/^[a-zA-Z0-9._-]+$/, '아이디는 영문, 숫자, ., _, - 만 사용할 수 있습니다.'),
   password: z.string().min(6, '비밀번호는 6자 이상이어야 합니다.').max(128),
   name: z.string().trim().min(1).max(16).optional(),
+  gender: z.enum(['male', 'female']).optional(),
   age: z.coerce.number().int().min(19).max(100).optional(),
   region: z.string().trim().min(2).max(40).optional(),
   bio: z.string().max(300).optional(),

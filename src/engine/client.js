@@ -2,12 +2,34 @@
 // Encapsulates all REST API calls + Authenticated WebSocket / Realtime subscription
 
 const API_BASE = '/api';
+const TAB_TOKEN_KEY = 'ttso_tab_token';
+
+function getTabToken() {
+  try {
+    return sessionStorage.getItem(TAB_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setTabToken(token) {
+  try {
+    if (token) sessionStorage.setItem(TAB_TOKEN_KEY, token);
+    else sessionStorage.removeItem(TAB_TOKEN_KEY);
+  } catch {
+    // ignore storage restrictions
+  }
+}
 
 async function request(path, { method = 'GET', body } = {}) {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  const tabToken = getTabToken();
+  if (tabToken) headers.Authorization = `Bearer ${tabToken}`;
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     credentials: 'include',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: Object.keys(headers).length ? headers : undefined,
     body: body ? JSON.stringify(body) : undefined
   });
   const data = await res.json().catch(() => ({}));
@@ -25,10 +47,29 @@ export const ttEngine = {
 
   // Auth & Session
   me: () => request('/auth/me'),
-  demoLogin: () => request('/auth/demo', { method: 'POST' }),
-  signup: (payload) => request('/auth/signup', { method: 'POST', body: payload }),
-  login: (payload) => request('/auth/login', { method: 'POST', body: payload }),
-  logout: () => request('/auth/logout', { method: 'POST' }),
+  demoLogin: async (persona = 'male', { tabScoped = false } = {}) => {
+    const res = await request('/auth/demo', { method: 'POST', body: { persona, tabScoped } });
+    if (tabScoped && res?.token) setTabToken(res.token);
+    else if (!tabScoped) setTabToken('');
+    return res;
+  },
+  signup: async (payload) => {
+    const res = await request('/auth/signup', { method: 'POST', body: payload });
+    setTabToken('');
+    return res;
+  },
+  login: async (payload) => {
+    const res = await request('/auth/login', { method: 'POST', body: payload });
+    setTabToken('');
+    return res;
+  },
+  logout: async () => {
+    try {
+      return await request('/auth/logout', { method: 'POST' });
+    } finally {
+      setTabToken('');
+    }
+  },
 
   // Profile & Settings
   updateProfile: (payload) => request('/profile', { method: 'PATCH', body: payload }),

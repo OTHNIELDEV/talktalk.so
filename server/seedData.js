@@ -271,6 +271,182 @@ export const SEED_PERSONAS = [
   }
 ];
 
+export const MALE_SEED_PERSONAS = [
+  {
+    id: 'm-1',
+    legacyNumId: 11,
+    gender: 'male',
+    handle: 'dohyun_gallery',
+    name: '도현',
+    age: 29,
+    region: '서울특별시 강남구',
+    distance: '2.1km',
+    bio: '주말마다 전시 보고 조용한 로스터리 카페에서 작업해요 ☕',
+    mood: '따뜻한 오후 톤',
+    purpose: '데이트',
+    tags: ['한국어', '전시회'],
+    interests: ['카페투어', '전시회', '사진'],
+    imageIdx: 11,
+    online: true,
+    activeText: '방금 접속',
+    voiceDuration: '0:15',
+    voiceMood: '차분한 저음 톤',
+    helloText: '안녕하세요! 프로필 분위기가 너무 편안해서 먼저 인사드려요.',
+    helloTranslated: 'Hello! Your profile feels so warm and calm—wanted to say hi first.',
+    todayCaption: '성수동 작은 갤러리 들렀다가 따뜻한 플랫화이트 한 잔 ☕',
+    aiReplies: {
+      soft: '반가워요 도현님! 저도 전시회랑 조용한 카페 정말 좋아해요.',
+      witty: '플랫화이트 취향이면 이미 카페 감별사시네요 ☕ 최애 로스터리 어디예요?',
+      date: '이번 주말에 같이 전시 보고 커피 한 잔 하실래요?'
+    }
+  },
+  {
+    id: 'm-2',
+    legacyNumId: 12,
+    gender: 'male',
+    handle: 'jihun_hannam',
+    name: '지훈',
+    age: 31,
+    region: '서울특별시 용산구',
+    distance: '1.6km',
+    bio: '한남동 골목 산책과 필름카메라, 좋은 대화를 좋아합니다.',
+    mood: '여유로운 저녁 톤',
+    purpose: '이성친구',
+    tags: ['한국어', '영어'],
+    interests: ['한강산책', '필름사진', '와인'],
+    imageIdx: 12,
+    online: true,
+    activeText: '방금 접속',
+    voiceDuration: '0:18',
+    voiceMood: '부드러운 라디오 톤',
+    helloText: '오늘 하루 잘 보내셨어요? 저녁 바람이 참 좋네요.',
+    helloTranslated: 'Hope you had a great day! The evening breeze feels lovely.',
+    todayCaption: '해 질 무렵 한남동 산책길, 아이스 아메리카노 한 잔 들고 여유 부리는 중.',
+    aiReplies: {
+      soft: '오늘 하루 무사히 잘 보냈어요! 지훈님은 저녁에 보통 뭐 하세요?',
+      witty: '필름카메라로 찍은 한남동 사진 구경하고 싶네요 📷',
+      date: '선선한 저녁에 한남동 쪽에서 가볍게 산책하며 이야기 나눠요.'
+    }
+  },
+  {
+    id: 'm-3',
+    legacyNumId: 13,
+    gender: 'male',
+    handle: 'haruto_tokyo',
+    name: 'Haruto',
+    age: 28,
+    region: '일본',
+    distance: '해외',
+    bio: '東京でデザインをしています。韓国のカフェと音楽が好きです 🎧',
+    mood: '고요한 서점 톤',
+    purpose: '친구만들기',
+    tags: ['일본어', '한국어'],
+    interests: ['북카페', '디자인', '언어교환'],
+    imageIdx: 13,
+    online: true,
+    activeText: '방금 접속',
+    voiceDuration: '0:13',
+    voiceMood: '온화한 도쿄 톤',
+    helloText: 'こんにちは！韓国語と日本語で楽しくお話しできたら嬉しいです。',
+    helloTranslated: '안녕하세요! 한국어랑 일본어로 즐겁게 이야기 나누면 좋겠어요.',
+    todayCaption: '代官山のブックカフェでゆっくり読書中。おすすめの韓国カフェはありますか？',
+    aiReplies: {
+      soft: '안녕하세요 Haruto님! 다이칸야마 북카페 너무 멋지네요.',
+      witty: '서울 카페 추천 리스트 바로 공유해 드릴게요 ☕ 도쿄 맛집이랑 교환해요!',
+      date: '도쿄나 서울 여행 오시면 꼭 분위기 좋은 카페 같이 가요!'
+    }
+  },
+  {
+    id: 'm-4',
+    legacyNumId: 14,
+    gender: 'male',
+    handle: 'minh_saigon',
+    name: 'Minh',
+    age: 29,
+    region: '베트남',
+    distance: '해외',
+    bio: 'Yêu cà phê sữa đá, nhiếp ảnh và những cuộc trò chuyện ấm áp 🌿',
+    mood: '따뜻한 정원 톤',
+    purpose: '친구만들기',
+    tags: ['베트남어', '영어'],
+    interests: ['정원카페', '사진', '여행'],
+    imageIdx: 14,
+    online: true,
+    activeText: '방금 접속',
+    voiceDuration: '0:14',
+    voiceMood: '친근한 오후 톤',
+    helloText: 'Xin chào! Rất vui được làm quen với bạn trên talktalk.so.',
+    helloTranslated: '안녕하세요! talktalk.so에서 알게 되어 정말 반가워요.',
+    todayCaption: 'Một buổi chiều nắng đẹp tại quán cà phê vườn ở Sài Gòn 🌿',
+    aiReplies: {
+      soft: 'Xin chào Minh! 베트남 정원 카페 분위기가 정말 따뜻해 보여요.',
+      witty: '카페 쓰어다 한 잔 마시면서 이야기 나누면 딱이겠는데요 ☕',
+      date: '다음에 호치민 여행 가면 현지인 추천 카페 꼭 알려주세요!'
+    }
+  },
+  {
+    id: 'm-5',
+    legacyNumId: 15,
+    gender: 'male',
+    handle: 'liam_nyc',
+    name: 'Liam',
+    age: 32,
+    region: '미국',
+    distance: '해외',
+    bio: 'Architect who loves rooftop jazz, good coffee, and meaningful chats.',
+    mood: '도회적인 야경 톤',
+    purpose: '데이트',
+    tags: ['영어', '여행'],
+    interests: ['야경카페', '재즈', '건축'],
+    imageIdx: 15,
+    online: true,
+    activeText: '방금 접속',
+    voiceDuration: '0:17',
+    voiceMood: '스무스한 재즈 톤',
+    helloText: 'Hey there! How is your evening going so far?',
+    helloTranslated: '안녕하세요! 오늘 저녁은 어떻게 보내고 계세요?',
+    todayCaption: 'Catching the twilight skyline from a quiet rooftop terrace ✨',
+    aiReplies: {
+      soft: 'Hi Liam! My evening is calm and cozy. How is your night going?',
+      witty: 'Rooftop jazz + architecture is a dangerously stylish combo ✨',
+      date: 'Would love to swap favorite jazz playlists and rooftop spots!'
+    }
+  },
+  {
+    id: 'm-6',
+    legacyNumId: 16,
+    gender: 'male',
+    handle: 'taeo_vinyl',
+    name: '태오',
+    age: 32,
+    region: '서울특별시 마포구',
+    distance: '3.0km',
+    bio: '밤에는 바이닐 LP 틀어두고 차분하게 대화 나누는 걸 좋아해요 🎧',
+    mood: '차분한 심야 톤',
+    purpose: '데이트',
+    tags: ['한국어', '음악'],
+    interests: ['바이닐LP', '재즈', '핸드드립'],
+    imageIdx: 16,
+    online: false,
+    activeText: '40분 전',
+    voiceDuration: '0:21',
+    voiceMood: '깊은 LP 라디오 톤',
+    helloText: '요즘 밤에 자주 듣는 음악 있으신가요?',
+    helloTranslated: 'Is there any music you often listen to late at night?',
+    todayCaption: '단골 리스닝 바에서 재즈 LP 들으며 하루 마무리 중 🎧',
+    aiReplies: {
+      soft: '요즘 밤에는 잔잔한 어쿠스틱이랑 재즈를 자주 들어요. 태오님은요?',
+      witty: 'LP 선곡 센스가 벌써 기대되는데요 🎧 오늘 밤 추천곡 하나만 알려주세요!',
+      date: '조용한 리스닝 바에서 음악 들으며 천천히 이야기 나눠보고 싶어요.'
+    }
+  }
+];
+
+export const ALL_SEED_PERSONAS = [
+  ...SEED_PERSONAS.map((p) => ({ ...p, gender: 'female' })),
+  ...MALE_SEED_PERSONAS
+];
+
 export const BLIND_HOST_QUESTIONS = [
   {
     id: 'q1',

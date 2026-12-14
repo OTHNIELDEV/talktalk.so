@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { hashPassword, randomId } from '../security/crypto.js';
-import { SEED_PERSONAS } from '../seedData.js';
+import { ALL_SEED_PERSONAS, MALE_SEED_PERSONAS, SEED_PERSONAS } from '../seedData.js';
 
 function mapUser(row) {
   if (!row) return null;
@@ -8,6 +8,7 @@ function mapUser(row) {
     id: row.id,
     handle: row.handle,
     name: row.name,
+    gender: row.gender || 'female',
     age: row.age,
     region: row.region,
     distance: row.distance || '2.5km',
@@ -85,17 +86,22 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
   let seeded = false;
   async function ensureSeeded() {
     if (seeded) return;
-    const { count } = await sb.from('tt_users').select('id', { count: 'exact', head: true });
-    if ((count || 0) > 0) {
+    const { data: femaleDemo } = await sb
+      .from('tt_users')
+      .select('id')
+      .eq('id', 'u-female')
+      .maybeSingle();
+    if (femaleDemo) {
       seeded = true;
       return;
     }
     const personaPass = hashPassword(randomId('persona-lock-'));
-    const userRows = SEED_PERSONAS.map((p) => ({
+    const userRows = ALL_SEED_PERSONAS.map((p) => ({
       id: p.id,
       handle: p.handle,
       password_hash: personaPass,
       name: p.name,
+      gender: p.gender || 'female',
       age: p.age,
       region: p.region,
       distance: p.distance,
@@ -115,36 +121,94 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
       online: p.online,
       active_text: p.activeText
     }));
-    userRows.push({
-      id: 'u-demo',
-      handle: 'talktalk_so',
-      password_hash: hashPassword('demo1234!'),
-      name: '오늘의 나',
-      age: 28,
-      region: '서울특별시 성동구',
-      distance: '0km',
-      bio: '늦은 밤 LP 음악과 따뜻한 대화 한 잔을 좋아해요.',
-      mood: '차분한 심야 톤',
-      purpose: '데이트',
-      tags_json: ['한국어', '음악'],
-      interests_json: ['카페투어', 'LP음악', '전시회'],
-      image_idx: 0,
-      voice_duration: null,
-      voice_mood: '차분한 심야 톤',
-      hello_text: '안녕하세요!',
-      hello_translated: '',
-      today_caption: '',
-      ai_replies_json: {},
-      is_persona: false,
-      online: true,
-      active_text: '방금 접속'
-    });
+    userRows.push(
+      {
+        id: 'u-demo',
+        handle: 'talktalk_so',
+        password_hash: hashPassword('demo1234!'),
+        name: '민준',
+        gender: 'male',
+        age: 29,
+        region: '서울특별시 성동구',
+        distance: '1.2km',
+        bio: '늦은 밤 LP 음악과 따뜻한 대화 한 잔을 좋아해요.',
+        mood: '차분한 심야 톤',
+        purpose: '데이트',
+        tags_json: ['한국어', '음악'],
+        interests_json: ['카페투어', 'LP음악', '전시회'],
+        image_idx: 11,
+        voice_duration: '0:14',
+        voice_mood: '차분한 심야 톤',
+        hello_text: '안녕하세요! 오늘 하루는 어떠셨나요?',
+        hello_translated: '',
+        today_caption: '',
+        ai_replies_json: {},
+        is_persona: false,
+        online: true,
+        active_text: '방금 접속'
+      },
+      {
+        id: 'u-female',
+        handle: 'talktalk_her',
+        password_hash: hashPassword('demo1234!'),
+        name: '서아',
+        gender: 'female',
+        age: 27,
+        region: '서울특별시 용산구',
+        distance: '1.4km',
+        bio: '전시회와 따뜻한 카페 대화를 좋아해요. 매너 있고 편안한 대화를 기다려요 🌷',
+        mood: '포근한 오후 톤',
+        purpose: '데이트',
+        tags_json: ['한국어', '영어'],
+        interests_json: ['카페투어', '전시회', '플라워'],
+        image_idx: 5,
+        voice_duration: '0:13',
+        voice_mood: '포근한 오후 톤',
+        hello_text: '안녕하세요! 편하게 대화 나눠요 🌷',
+        hello_translated: '',
+        today_caption: '',
+        ai_replies_json: {},
+        is_persona: false,
+        online: true,
+        active_text: '방금 접속'
+      }
+    );
     await sb.from('tt_users').upsert(userRows, { onConflict: 'id' });
-    await sb.from('tt_user_settings').upsert({ user_id: 'u-demo' }, { onConflict: 'user_id' });
+    await sb.from('tt_user_settings').upsert(
+      [
+        { user_id: 'u-demo', translate: true },
+        { user_id: 'u-female', translate: true, blind_nickname: '달빛편지' }
+      ],
+      { onConflict: 'user_id' }
+    );
     await sb.from('tt_likes').upsert(
-      ['p-2', 'p-4', 'p-9', 'p-10'].map((target_id) => ({ user_id: 'u-demo', target_id })),
+      [
+        ...['u-female', 'p-2', 'p-4', 'p-9', 'p-10'].map((target_id) => ({ user_id: 'u-demo', target_id })),
+        ...['u-demo', 'm-1', 'm-3', 'm-4'].map((target_id) => ({ user_id: 'u-female', target_id }))
+      ],
       { onConflict: 'user_id,target_id' }
     );
+
+    // Shared Mutual Verification Room between Male (u-demo) & Female (u-female)
+    const mutualRoomId = 'r-mutual-demo';
+    await sb.from('tt_rooms').upsert({ id: mutualRoomId, type: 'direct', host_step: 0 }, { onConflict: 'id' });
+    await sb.from('tt_room_members').upsert(
+      [
+        { room_id: mutualRoomId, user_id: 'u-demo', unread_count: 1, pinned: true },
+        { room_id: mutualRoomId, user_id: 'u-female', unread_count: 1, pinned: true }
+      ],
+      { onConflict: 'room_id,user_id' }
+    );
+    await sb.from('tt_messages').upsert(
+      {
+        id: 'm-seed-mutual-0',
+        room_id: mutualRoomId,
+        sender_id: 'u-female',
+        body: '안녕하세요 민준님! 여기서 남성·여성 양쪽 화면 실시간 대화와 AI 자동번역을 서로 검증해 볼 수 있어요 ✨'
+      },
+      { onConflict: 'id' }
+    );
+
     for (let i = 0; i < 6; i++) {
       const p = SEED_PERSONAS[i];
       const roomId = `r-demo-${p.id}`;
@@ -158,6 +222,23 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
       );
       await sb.from('tt_messages').upsert(
         { id: `m-seed-${i}`, room_id: roomId, sender_id: p.id, body: p.helloText },
+        { onConflict: 'id' }
+      );
+    }
+
+    for (let i = 0; i < 5; i++) {
+      const m = MALE_SEED_PERSONAS[i];
+      const roomId = `r-female-${m.id}`;
+      await sb.from('tt_rooms').upsert({ id: roomId, type: 'direct', host_step: 0 }, { onConflict: 'id' });
+      await sb.from('tt_room_members').upsert(
+        [
+          { room_id: roomId, user_id: 'u-female', unread_count: i === 0 || i === 2 ? 1 : 0, pinned: false },
+          { room_id: roomId, user_id: m.id, unread_count: 0, pinned: false }
+        ],
+        { onConflict: 'room_id,user_id' }
+      );
+      await sb.from('tt_messages').upsert(
+        { id: `m-seed-f-${i}`, room_id: roomId, sender_id: m.id, body: m.helloText },
         { onConflict: 'id' }
       );
     }
@@ -200,25 +281,29 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
       return mapUser(data);
     },
 
-    async createUser({ handle, passwordHash, name, age = 27, region = '서울특별시 성동구', bio = '', mood = '차분한 심야 톤' }) {
+    async createUser({ handle, passwordHash, name, gender = 'male', age = 27, region = '서울특별시 성동구', bio = '', mood = '차분한 심야 톤' }) {
       await ensureSeeded();
       const id = randomId('u-');
+      const imageIdx = gender === 'female' ? 5 : 11;
       const { error } = await sb.from('tt_users').insert({
         id,
         handle,
         password_hash: passwordHash,
         name: name || handle,
+        gender,
         age,
         region,
         bio,
         mood,
+        image_idx: imageIdx,
         is_persona: false,
         online: true,
         active_text: '방금 접속'
       });
       if (error) throw new Error(error.message);
-      await sb.from('tt_user_settings').insert({ user_id: id });
-      for (const p of SEED_PERSONAS.slice(0, 2)) {
+      await sb.from('tt_user_settings').insert({ user_id: id, translate: true });
+      const starterPersonas = (gender === 'female' ? MALE_SEED_PERSONAS : SEED_PERSONAS).slice(0, 2);
+      for (const p of starterPersonas) {
         const roomId = randomId('r-');
         await sb.from('tt_rooms').insert({ id: roomId, type: 'direct', host_step: 0 });
         await sb.from('tt_room_members').insert([
@@ -346,6 +431,8 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
 
     async listDiscoveryUsers(viewerId) {
       await ensureSeeded();
+      const viewer = await this.findUserById(viewerId);
+      const targetGender = viewer?.gender === 'female' ? 'male' : 'female';
       const { data: blocks } = await sb
         .from('tt_blocks')
         .select('blocker_id, blocked_id')
@@ -357,6 +444,7 @@ export function createSupabaseRepo(supabaseUrl, serviceRoleKey, bridgeSecret = '
       const { data } = await sb
         .from('tt_users')
         .select('*')
+        .eq('gender', targetGender)
         .order('is_persona', { ascending: false })
         .order('created_at', { ascending: true });
       return (data || []).filter((u) => !excluded.has(u.id)).map(mapUser);

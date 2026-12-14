@@ -309,4 +309,52 @@ describe('tt.so Security, Auth, AI & Real-time Chat Engine', () => {
     assert.equal(received.roomId, roomId);
     assert.equal(received.message.text, '실시간 WS 테스트!');
   });
+
+  it('8. Male & Female dual perspectives + mutual shared room & cross-border translation', async () => {
+    const male = await api('/api/auth/demo', {
+      method: 'POST',
+      body: { persona: 'male', tabScoped: true }
+    });
+    const female = await api('/api/auth/demo', {
+      method: 'POST',
+      body: { persona: 'female', tabScoped: true }
+    });
+    assert.equal(male.status, 200);
+    assert.equal(female.status, 200);
+    assert.equal(male.json.user.gender, 'male');
+    assert.equal(female.json.user.gender, 'female');
+
+    // Discovery shows opposite-gender members cleanly
+    const maleDisc = await api('/api/discovery', { token: male.json.token });
+    const femaleDisc = await api('/api/discovery', { token: female.json.token });
+    assert.ok(maleDisc.json.people.every((p) => p.gender === 'female'));
+    assert.ok(femaleDisc.json.people.every((p) => p.gender === 'male'));
+    assert.ok(femaleDisc.json.people.some((p) => p.id === 'm-3')); // Japanese male Haruto
+    assert.ok(femaleDisc.json.people.some((p) => p.id === 'm-4')); // Vietnamese male Minh
+
+    // Female switches language to Vietnamese; Male stays Korean; mutual room auto-translates
+    await api('/api/settings', {
+      method: 'PATCH',
+      token: female.json.token,
+      body: { language: 'Tiếng Việt', translate: true }
+    });
+    const sendFromMale = await api('/api/rooms/r-mutual-demo/messages', {
+      method: 'POST',
+      token: male.json.token,
+      body: { text: '안녕하세요! 주말에 커피 한 잔 할까요?' }
+    });
+    assert.equal(sendFromMale.status, 201);
+    assert.equal(sendFromMale.json.message.translation.pair, 'KO → VI');
+
+    const femaleReads = await api('/api/rooms/r-mutual-demo/messages', {
+      token: female.json.token
+    });
+    assert.equal(femaleReads.status, 200);
+    assert.equal(femaleReads.json.room.translationContext.viewerLang, 'vi');
+    assert.equal(femaleReads.json.room.translationContext.partnerLang, 'ko');
+    const latest = femaleReads.json.messages.at(-1);
+    assert.equal(latest.mine, false);
+    assert.equal(latest.text, '안녕하세요! 주말에 커피 한 잔 할까요?');
+    assert.equal(latest.translation.targetLang, 'vi');
+  });
 });

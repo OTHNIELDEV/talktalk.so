@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword, randomId } from '../security/crypto.js';
-import { SEED_PERSONAS } from '../seedData.js';
+import { ALL_SEED_PERSONAS, MALE_SEED_PERSONAS, SEED_PERSONAS } from '../seedData.js';
 
 function safeJson(str, fallback) {
   try {
@@ -18,6 +18,7 @@ function mapUser(row) {
     id: row.id,
     handle: row.handle,
     name: row.name,
+    gender: row.gender || 'female',
     age: row.age,
     region: row.region,
     distance: row.distance || '2.5km',
@@ -81,6 +82,7 @@ export function createSqliteRepo(dbPath = ':memory:') {
       handle TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       name TEXT NOT NULL,
+      gender TEXT NOT NULL DEFAULT 'female',
       age INTEGER NOT NULL,
       region TEXT NOT NULL,
       distance TEXT DEFAULT '2.5km',
@@ -190,26 +192,46 @@ export function createSqliteRepo(dbPath = ':memory:') {
     );
   `);
 
-  function seedIfEmpty() {
-    const countRow = db.prepare('SELECT COUNT(*) AS c FROM tt_users').get();
-    if (countRow.c > 0) return;
+  // Safe migration for pre-existing local sqlite files
+  try {
+    db.exec("ALTER TABLE tt_users ADD COLUMN gender TEXT NOT NULL DEFAULT 'female';");
+  } catch {
+    // column already exists
+  }
 
+  function seedIfEmpty() {
     const now = new Date().toISOString();
     const personaPass = hashPassword(randomId('persona-lock-'));
     const insertUser = db.prepare(`
-      INSERT INTO tt_users (
-        id, handle, password_hash, name, age, region, distance, bio, mood, purpose,
+      INSERT OR IGNORE INTO tt_users (
+        id, handle, password_hash, name, gender, age, region, distance, bio, mood, purpose,
         tags_json, interests_json, image_idx, voice_duration, voice_mood, hello_text,
         hello_translated, today_caption, ai_replies_json, is_persona, online, active_text, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    const insertRoom = db.prepare(
+      'INSERT OR IGNORE INTO tt_rooms (id, type, mystery_user_id, host_step, created_at) VALUES (?, ?, ?, ?, ?)'
+    );
+    const insertMember = db.prepare(
+      'INSERT OR IGNORE INTO tt_room_members (room_id, user_id, unread_count, pinned, joined_at) VALUES (?, ?, ?, ?, ?)'
+    );
+    const insertMsg = db.prepare(
+      'INSERT OR IGNORE INTO tt_messages (id, room_id, sender_id, body, risk_category, risk_severity, risk_keyword, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    const insertLike = db.prepare(
+      'INSERT OR IGNORE INTO tt_likes (user_id, target_id, created_at) VALUES (?, ?, ?)'
+    );
 
-    for (const p of SEED_PERSONAS) {
+    const hasFemaleDemo = db.prepare("SELECT 1 FROM tt_users WHERE id = 'u-female'").get();
+    if (hasFemaleDemo) return;
+
+    for (const p of ALL_SEED_PERSONAS) {
       insertUser.run(
         p.id,
         p.handle,
         personaPass,
         p.name,
+        p.gender || 'female',
         p.age,
         p.region,
         p.distance,
@@ -232,25 +254,26 @@ export function createSqliteRepo(dbPath = ':memory:') {
       );
     }
 
-    // Create default demo member account: talktalk_so / demo1234!
+    // Male Demo Account: talktalk_so / demo1234!
     const demoId = 'u-demo';
     insertUser.run(
       demoId,
       'talktalk_so',
       hashPassword('demo1234!'),
-      '오늘의 나',
-      28,
+      '민준',
+      'male',
+      29,
       '서울특별시 성동구',
-      '0km',
+      '1.2km',
       '늦은 밤 LP 음악과 따뜻한 대화 한 잔을 좋아해요.',
       '차분한 심야 톤',
       '데이트',
       JSON.stringify(['한국어', '음악']),
       JSON.stringify(['카페투어', 'LP음악', '전시회']),
-      0,
-      null,
+      11,
+      '0:14',
       '차분한 심야 톤',
-      '안녕하세요!',
+      '안녕하세요! 오늘 하루는 어떠셨나요?',
       '',
       '',
       JSON.stringify({}),
@@ -259,34 +282,84 @@ export function createSqliteRepo(dbPath = ':memory:') {
       '방금 접속',
       now
     );
+    db.prepare("UPDATE tt_users SET gender = 'male', image_idx = CASE WHEN image_idx = 0 THEN 11 ELSE image_idx END WHERE id = 'u-demo'").run();
+    db.prepare('INSERT OR IGNORE INTO tt_user_settings (user_id, translate) VALUES (?, 1)').run(demoId);
 
-    db.prepare('INSERT INTO tt_user_settings (user_id) VALUES (?)').run(demoId);
-
-    // Seed default likes & sample rooms for demo user
-    const insertLike = db.prepare(
-      'INSERT OR IGNORE INTO tt_likes (user_id, target_id, created_at) VALUES (?, ?, ?)'
+    // Female Demo Account: talktalk_her / demo1234!
+    const femaleDemoId = 'u-female';
+    insertUser.run(
+      femaleDemoId,
+      'talktalk_her',
+      hashPassword('demo1234!'),
+      '서아',
+      'female',
+      27,
+      '서울특별시 용산구',
+      '1.4km',
+      '전시회와 따뜻한 카페 대화를 좋아해요. 매너 있고 편안한 대화를 기다려요 🌷',
+      '포근한 오후 톤',
+      '데이트',
+      JSON.stringify(['한국어', '영어']),
+      JSON.stringify(['카페투어', '전시회', '플라워']),
+      5,
+      '0:13',
+      '포근한 오후 톤',
+      '안녕하세요! 편하게 대화 나눠요 🌷',
+      '',
+      '',
+      JSON.stringify({}),
+      0,
+      1,
+      '방금 접속',
+      now
     );
-    for (const target of ['p-2', 'p-4', 'p-9', 'p-10']) {
+    db.prepare('INSERT OR IGNORE INTO tt_user_settings (user_id, translate, blind_nickname) VALUES (?, 1, ?)').run(
+      femaleDemoId,
+      '달빛편지'
+    );
+
+    // Seed default likes for Male & Female demo accounts
+    for (const target of ['u-female', 'p-2', 'p-4', 'p-9', 'p-10']) {
       insertLike.run(demoId, target, now);
     }
+    for (const target of ['u-demo', 'm-1', 'm-3', 'm-4']) {
+      insertLike.run(femaleDemoId, target, now);
+    }
 
-    const insertRoom = db.prepare(
-      'INSERT INTO tt_rooms (id, type, mystery_user_id, host_step, created_at) VALUES (?, ?, ?, ?, ?)'
-    );
-    const insertMember = db.prepare(
-      'INSERT INTO tt_room_members (room_id, user_id, unread_count, pinned, joined_at) VALUES (?, ?, ?, ?, ?)'
-    );
-    const insertMsg = db.prepare(
-      'INSERT INTO tt_messages (id, room_id, sender_id, body, risk_category, risk_severity, risk_keyword, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    // Shared Mutual Verification Room between Male (u-demo) & Female (u-female)
+    const mutualRoomId = 'r-mutual-demo';
+    insertRoom.run(mutualRoomId, 'direct', null, 0, now);
+    insertMember.run(mutualRoomId, demoId, 1, 1, now);
+    insertMember.run(mutualRoomId, femaleDemoId, 1, 1, now);
+    insertMsg.run(
+      'm-seed-mutual-0',
+      mutualRoomId,
+      femaleDemoId,
+      '안녕하세요 민준님! 여기서 남성·여성 양쪽 화면 실시간 대화와 AI 자동번역을 서로 검증해 볼 수 있어요 ✨',
+      null,
+      null,
+      null,
+      now
     );
 
+    // Male demo starter rooms with female personas
     for (let i = 0; i < 6; i++) {
       const p = SEED_PERSONAS[i];
       const roomId = `r-demo-${p.id}`;
       insertRoom.run(roomId, 'direct', null, 0, now);
       insertMember.run(roomId, demoId, i === 0 || i === 2 ? 1 : 0, 0, now);
       insertMember.run(roomId, p.id, 0, 0, now);
-      insertMsg.run(randomId('m-'), roomId, p.id, p.helloText, null, null, null, now);
+      insertMsg.run(`m-seed-${i}`, roomId, p.id, p.helloText, null, null, null, now);
+    }
+
+    // Female demo starter rooms with male personas (domestic + global JP/VN/US)
+    for (let i = 0; i < 5; i++) {
+      const m = MALE_SEED_PERSONAS[i];
+      const roomId = `r-female-${m.id}`;
+      insertRoom.run(roomId, 'direct', null, 0, now);
+      insertMember.run(roomId, femaleDemoId, i === 0 || i === 2 ? 1 : 0, 0, now);
+      insertMember.run(roomId, m.id, 0, 0, now);
+      insertMsg.run(`m-seed-f-${i}`, roomId, m.id, m.helloText, null, null, null, now);
     }
   }
 
@@ -321,18 +394,19 @@ export function createSqliteRepo(dbPath = ':memory:') {
       return mapUser(db.prepare('SELECT * FROM tt_users WHERE id = ?').get(id));
     },
 
-    async createUser({ handle, passwordHash, name, age = 27, region = '서울특별시 성동구', bio = '', mood = '차분한 심야 톤' }) {
+    async createUser({ handle, passwordHash, name, gender = 'male', age = 27, region = '서울특별시 성동구', bio = '', mood = '차분한 심야 톤' }) {
       const id = randomId('u-');
       const now = new Date().toISOString();
+      const imageIdx = gender === 'female' ? 5 : 11;
       db.prepare(`
         INSERT INTO tt_users (
-          id, handle, password_hash, name, age, region, bio, mood, is_persona, online, active_text, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, '방금 접속', ?)
-      `).run(id, handle, passwordHash, name || handle, age, region, bio, mood, now);
-      db.prepare('INSERT INTO tt_user_settings (user_id) VALUES (?)').run(id);
+          id, handle, password_hash, name, gender, age, region, bio, mood, image_idx, is_persona, online, active_text, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, '방금 접속', ?)
+      `).run(id, handle, passwordHash, name || handle, gender, age, region, bio, mood, imageIdx, now);
+      db.prepare('INSERT INTO tt_user_settings (user_id, translate) VALUES (?, 1)').run(id);
 
-      // Seed 2 starter welcome rooms so new accounts have immediate experience
-      const starterPersonas = SEED_PERSONAS.slice(0, 2);
+      // Seed 2 starter welcome rooms with opposite-gender personas
+      const starterPersonas = (gender === 'female' ? MALE_SEED_PERSONAS : SEED_PERSONAS).slice(0, 2);
       for (const p of starterPersonas) {
         const roomId = randomId('r-');
         db.prepare('INSERT INTO tt_rooms (id, type, mystery_user_id, host_step, created_at) VALUES (?, ?, NULL, 0, ?)').run(roomId, 'direct', now);
@@ -469,15 +543,18 @@ export function createSqliteRepo(dbPath = ':memory:') {
     },
 
     async listDiscoveryUsers(viewerId) {
+      const viewer = await this.findUserById(viewerId);
+      const targetGender = viewer?.gender === 'female' ? 'male' : 'female';
       const rows = db
         .prepare(`
           SELECT * FROM tt_users
           WHERE id != ?
+            AND gender = ?
             AND id NOT IN (SELECT blocked_id FROM tt_blocks WHERE blocker_id = ?)
             AND id NOT IN (SELECT blocker_id FROM tt_blocks WHERE blocked_id = ?)
           ORDER BY is_persona DESC, created_at ASC
         `)
-        .all(viewerId, viewerId, viewerId);
+        .all(viewerId, targetGender, viewerId, viewerId);
       return rows.map(mapUser);
     },
 

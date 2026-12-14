@@ -74,7 +74,7 @@ export function createExpressApp(repo, { getWsHub } = {}) {
 
   const requireAuth = createAuthGuard(repo);
 
-  async function issueSession(res, user) {
+  async function issueSession(res, user, { setCookie = true } = {}) {
     const exp = Date.now() + config.sessionTtlMs;
     const token = signSessionToken({ uid: user.id, sid: randomId('j-'), exp });
     await repo.createSession({
@@ -82,7 +82,7 @@ export function createExpressApp(repo, { getWsHub } = {}) {
       tokenHash: sha256(token),
       expiresAt: new Date(exp).toISOString()
     });
-    setSessionCookie(res, token);
+    if (setCookie) setSessionCookie(res, token);
     return token;
   }
 
@@ -133,6 +133,7 @@ export function createExpressApp(repo, { getWsHub } = {}) {
         handle: data.handle,
         passwordHash: hashPassword(data.password),
         name: cleanText(data.name || data.handle, 16),
+        gender: data.gender || 'male',
         age: data.age || 27,
         region: cleanText(data.region || '서울특별시 성동구', 40),
         bio: cleanText(data.bio || 'talktalk.so 라운지에서 새로운 인연을 기다려요.', 300),
@@ -185,19 +186,22 @@ export function createExpressApp(repo, { getWsHub } = {}) {
 
   app.post('/api/auth/demo', authLimiter, async (req, res, next) => {
     try {
-      const found = await repo.findUserByHandle('talktalk_so');
+      const persona = req.body?.persona === 'female' ? 'female' : 'male';
+      const tabScoped = Boolean(req.body?.tabScoped);
+      const handle = persona === 'female' ? 'talktalk_her' : 'talktalk_so';
+      const found = await repo.findUserByHandle(handle);
       if (!found) {
         res.status(500).json({ error: '체험 계정을 초기화할 수 없습니다.' });
         return;
       }
       const { passwordHash: _omit, ...user } = found;
-      const token = await issueSession(res, user);
+      const token = await issueSession(res, user, { setCookie: !tabScoped });
       const [settings, likes, blocked] = await Promise.all([
         repo.getSettings(user.id),
         repo.listLikeIds(user.id),
         repo.listBlockedIds(user.id)
       ]);
-      res.json({ user, settings, likes, blocked, token });
+      res.json({ user, settings, likes, blocked, token, mutualRoomId: 'r-mutual-demo' });
     } catch (err) {
       next(err);
     }
@@ -529,7 +533,13 @@ export function createExpressApp(repo, { getWsHub } = {}) {
       const mySettings = await repo.getSettings(req.user.id);
       const viewerLang = languageLabelToCode(mySettings.language);
       const partnerObj = otherId && room.type !== 'blind' ? await repo.findUserById(otherId) : null;
-      const partnerLang = partnerObj ? inferUserNativeLang(partnerObj) : 'ko';
+      const partnerSettings =
+        otherId && partnerObj && !partnerObj.isPersona ? await repo.getSettings(otherId) : null;
+      const partnerLang = partnerSettings?.language
+        ? languageLabelToCode(partnerSettings.language)
+        : partnerObj
+        ? inferUserNativeLang(partnerObj)
+        : 'ko';
       const isCrossBorder = partnerLang !== viewerLang;
       const autoTranslateActive =
         mySettings.translate || (mySettings.translation !== '끄기' && isCrossBorder);
@@ -642,7 +652,13 @@ export function createExpressApp(repo, { getWsHub } = {}) {
       const mySettings = await repo.getSettings(req.user.id);
       const viewerLang = languageLabelToCode(mySettings.language);
       const partnerObj = otherId && room.type !== 'blind' ? await repo.findUserById(otherId) : null;
-      const partnerLang = partnerObj ? inferUserNativeLang(partnerObj) : 'ko';
+      const partnerSettings =
+        otherId && partnerObj && !partnerObj.isPersona ? await repo.getSettings(otherId) : null;
+      const partnerLang = partnerSettings?.language
+        ? languageLabelToCode(partnerSettings.language)
+        : partnerObj
+        ? inferUserNativeLang(partnerObj)
+        : 'ko';
       const isCrossBorder = partnerLang !== viewerLang;
       const msgLang = detectLanguage(saved.text);
       let translation = null;

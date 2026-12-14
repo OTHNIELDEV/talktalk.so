@@ -166,8 +166,9 @@ function App() {
   const [me, setMe] = useState({
     id: 'u-demo',
     handle: 'talktalk_so',
-    name: '오늘의 나',
-    age: 28,
+    name: '민준',
+    gender: 'male',
+    age: 29,
     region: '서울특별시 성동구',
     bio: '늦은 밤 LP 음악과 따뜻한 대화 한 잔을 좋아해요.',
     mood: '차분한 심야 톤'
@@ -195,6 +196,7 @@ function App() {
   const [translations, setTranslations] = useState({});
   const [inboxTranslations, setInboxTranslations] = useState({});
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [switchingPersona, setSwitchingPersona] = useState(false);
   const [wingmanOpen, setWingmanOpen] = useState(true);
   const [wingmanTone, setWingmanTone] = useState('soft');
   const [wingmanText, setWingmanText] = useState('');
@@ -298,7 +300,7 @@ function App() {
     setBlockedUsers(blkRes.users || []);
   }, []);
 
-  // Initial engine bootstrap
+  // Initial engine bootstrap (honors ?persona=male|female for side-by-side mutual testing)
   useEffect(() => {
     let alive = true;
     async function boot() {
@@ -306,11 +308,16 @@ function App() {
         const health = await ttEngine.health().catch(() => null);
         if (alive && health) setEngineInfo(health);
 
+        const urlPersona = new URLSearchParams(window.location.search).get('persona');
         let session = null;
-        try {
-          session = await ttEngine.me();
-        } catch {
-          session = await ttEngine.demoLogin();
+        if (urlPersona === 'female' || urlPersona === 'male') {
+          session = await ttEngine.demoLogin(urlPersona, { tabScoped: true });
+        } else {
+          try {
+            session = await ttEngine.me();
+          } catch {
+            session = await ttEngine.demoLogin('male');
+          }
         }
         if (alive && session) {
           await hydrateSession(session);
@@ -326,6 +333,38 @@ function App() {
       alive = false;
     };
   }, [hydrateSession, showToast]);
+
+  // Real-time lightweight sync polling so two tabs (Male & Female) see each other's messages live on Vercel
+  useEffect(() => {
+    if (booting) return undefined;
+    if (view === 'chat' && activeRoom?.id) {
+      const id = setInterval(() => {
+        ttEngine
+          .getRoomMessages(activeRoom.id)
+          .then((res) => {
+            setActiveRoom(res.room);
+            setActiveMessages((prev) =>
+              prev.length !== (res.messages || []).length ||
+              prev.at(-1)?.id !== (res.messages || []).at(-1)?.id
+                ? res.messages || []
+                : prev
+            );
+          })
+          .catch(() => {});
+      }, 2800);
+      return () => clearInterval(id);
+    }
+    if (view === 'inbox') {
+      const id = setInterval(() => {
+        ttEngine
+          .listRooms()
+          .then((r) => setRooms(r.rooms || []))
+          .catch(() => {});
+      }, 4000);
+      return () => clearInterval(id);
+    }
+    return undefined;
+  }, [booting, view, activeRoom?.id]);
 
   // Authenticated WebSocket real-time listener
   useEffect(() => {
@@ -514,6 +553,39 @@ function App() {
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
   }, []);
+
+  const switchPerspective = async (targetGender) => {
+    if (switchingPersona || me.gender === targetGender) return;
+    setSwitchingPersona(true);
+    try {
+      const session = await ttEngine.demoLogin(targetGender, { tabScoped: true });
+      setTranslations({});
+      setInboxTranslations({});
+      setActiveMessages([]);
+      setTrustAlert(null);
+      await hydrateSession(session);
+      const nextT = createTranslator(session?.settings?.language || settings.language);
+      showToast(targetGender === 'female' ? nextT.switchedToFemale : nextT.switchedToMale);
+      // If currently inside the shared mutual room, stay right inside it from the opposite perspective!
+      if (view === 'chat' && (activeRoom?.id === 'r-mutual-demo' || param === 'r-mutual-demo')) {
+        const fresh = await ttEngine.getRoomMessages('r-mutual-demo');
+        setActiveRoom(fresh.room);
+        setActiveMessages(fresh.messages || []);
+      } else {
+        go('inbox');
+      }
+    } catch (err) {
+      showToast(err.message || '시각 전환에 실패했습니다.');
+    } finally {
+      setSwitchingPersona(false);
+    }
+  };
+
+  const openOppositeViewTab = () => {
+    const opposite = me.gender === 'female' ? 'male' : 'female';
+    const url = `${window.location.origin}/?persona=${opposite}#chat/r-mutual-demo`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
 
   const selectLanguage = async (langLabel) => {
     try {
@@ -1666,6 +1738,15 @@ function App() {
             <div className="header-actions">
               <button
                 type="button"
+                className={`persona-mini-pill ${me.gender === 'female' ? 'female' : 'male'}`}
+                disabled={switchingPersona}
+                aria-label={t.perspectiveLabel}
+                onClick={() => switchPerspective(me.gender === 'female' ? 'male' : 'female')}
+              >
+                <span>{me.gender === 'female' ? `♀ ${t.femaleShort}` : `♂ ${t.maleShort}`}</span>
+              </button>
+              <button
+                type="button"
                 className={`unread-filter ${unreadOnly ? 'active' : ''}`}
                 onClick={() => setUnreadOnly(!unreadOnly)}
               >
@@ -1674,6 +1755,13 @@ function App() {
               {renderLanguageSwitcher('inline')}
             </div>
           </header>
+        )}
+
+        {!random && me.gender === 'female' && (
+          <div className="female-safety-strip">
+            <Icon name="ShieldCheck" size={14} />
+            <span>{t.femaleSafetyBanner}</span>
+          </div>
         )}
 
         {!random && (
@@ -1752,6 +1840,9 @@ function App() {
                 <div className="conv-body">
                   <strong>
                     {p?.name || t.anonymousPartner}
+                    {r.id === 'r-mutual-demo' && (
+                      <span className="mutual-tag">{t.mutualVerifyTag}</span>
+                    )}
                     {r.pinned && <Icon name="Pin" size={12} className="gold-text" />}
                   </strong>
                   <div className="conversation-meta">
@@ -2831,9 +2922,9 @@ function App() {
 
   const quickShortcuts = [
     ['inbox', t.shortcutInbox],
-    ['chat/6', t.shortcutGlobal],
+    ['chat/r-mutual-demo', t.mutualVerifyTag],
     ['home', t.shortcutHome],
-    ['chat/1', t.shortcutWingman],
+    [me.gender === 'female' ? 'chat/r-female-m-3' : 'chat/6', t.shortcutGlobal],
     ['blind', t.shortcutBlind],
     ['signup', t.shortcutOnboarding]
   ];
@@ -2872,10 +2963,39 @@ function App() {
         </p>
 
         <div className="desktop-rule" />
+        <span className="desktop-label">{t.perspectiveLabel}</span>
+        <div className="perspective-switch" role="group" aria-label={t.perspectiveLabel}>
+          <button
+            type="button"
+            className={me.gender !== 'female' ? 'active' : ''}
+            disabled={switchingPersona}
+            onClick={() => switchPerspective('male')}
+          >
+            ♂ {t.maleView}
+          </button>
+          <button
+            type="button"
+            className={me.gender === 'female' ? 'active' : ''}
+            disabled={switchingPersona}
+            onClick={() => switchPerspective('female')}
+          >
+            ♀ {t.femaleView}
+          </button>
+        </div>
+        <button
+          type="button"
+          className="mutual-tab-btn"
+          onClick={openOppositeViewTab}
+        >
+          <span>{t.openCounterpartTab}</span>
+          <Icon name="ArrowUpRight" size={13} />
+        </button>
+
         <span className="desktop-label">{t.liveEngineStatus}</span>
         <small>
           DB: <strong>{engineInfo?.dbEngine || 'connecting...'}</strong> · AI:{' '}
-          <strong>{engineInfo?.aiMode || 'contextual'}</strong> · Lang:{' '}
+          <strong>{engineInfo?.aiMode || 'contextual'}</strong> · View:{' '}
+          <strong>{me.gender === 'female' ? `♀ ${me.name}` : `♂ ${me.name}`}</strong> ·{' '}
           <strong>{langMeta.short}</strong>
         </small>
 
@@ -3119,6 +3239,7 @@ function Auth({ view, pageHeader, showUnavailable, showToast, go, me, setMe, hyd
   const [step, setStep] = useState(0);
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
+  const [gender, setGender] = useState('female');
   const [agreed, setAgreed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -3329,11 +3450,11 @@ function Auth({ view, pageHeader, showUnavailable, showToast, go, me, setMe, hyd
             setSubmitting(true);
             try {
               const session = signup
-                ? await ttEngine.signup({ handle: account.trim(), password })
+                ? await ttEngine.signup({ handle: account.trim(), password, gender })
                 : await ttEngine.login({ handle: account.trim(), password });
               await hydrateSession(session);
               showToast(signup ? '새 계정이 생성되어 로그인했어요!' : '안전하게 로그인했어요.');
-              go('home');
+              go('inbox');
             } catch (err) {
               showToast(err.message);
             } finally {
@@ -3360,13 +3481,31 @@ function Auth({ view, pageHeader, showUnavailable, showToast, go, me, setMe, hyd
             </div>
           )}
 
+          {signup && (
+            <div className="segmented" role="group" aria-label="성별 선택">
+              {[
+                ['female', '♀ 여성으로 가입'],
+                ['male', '♂ 남성으로 가입']
+              ].map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={gender === val ? 'chosen' : ''}
+                  onClick={() => setGender(val)}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          )}
+
           {(!recover || step === 1) && (
             <label>
               아이디
               <input
                 value={account}
                 onChange={(e) => setAccount(e.target.value)}
-                placeholder="영문/숫자 아이디 (체험: talktalk_so)"
+                placeholder="영문/숫자 아이디 (남: talktalk_so / 여: talktalk_her)"
                 required
                 minLength={3}
               />

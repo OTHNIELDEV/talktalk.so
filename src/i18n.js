@@ -106,7 +106,17 @@ export const UI_DICT = {
     blindMatching: 'AI 매칭 중...',
     settingsTitle: '설정',
     closeLabel: '닫기',
-    backLabel: '뒤로'
+    backLabel: '뒤로',
+    perspectiveLabel: '시각 전환 · 상호 검증',
+    maleView: '남성 시각 (민준)',
+    femaleView: '여성 시각 (서아)',
+    maleShort: '남성',
+    femaleShort: '여성',
+    openCounterpartTab: '상대 시각 새 탭으로 열기',
+    mutualVerifyTag: '상호 검증',
+    femaleSafetyBanner: '여성 안심 라운지 · AI Trust Shield + 4회 대화 전 사진 블러 보호 활성화',
+    switchedToMale: '남성 시각(민준)으로 전환했어요. 여성 멤버 및 서아님과의 공유 방을 볼 수 있어요.',
+    switchedToFemale: '여성 시각(서아)으로 전환했어요. 남성 멤버 및 민준님과의 공유 방을 볼 수 있어요.'
   },
   en: {
     desktopIssue: 'TT.SO · AI + GLOBAL CHAT ENGINE v5.0',
@@ -188,7 +198,17 @@ export const UI_DICT = {
     blindMatching: 'AI Matching...',
     settingsTitle: 'Settings',
     closeLabel: 'Close',
-    backLabel: 'Back'
+    backLabel: 'Back',
+    perspectiveLabel: 'Perspective · Mutual Test',
+    maleView: 'Male View (Minjun)',
+    femaleView: 'Female View (Seoa)',
+    maleShort: 'Male',
+    femaleShort: 'Female',
+    openCounterpartTab: 'Open Opposite View in New Tab',
+    mutualVerifyTag: 'Mutual Test',
+    femaleSafetyBanner: 'Women Safety Lounge · AI Trust Shield + Blur-to-Clear Privacy Active',
+    switchedToMale: 'Switched to Male View (Minjun). Showing female members & shared room with Seoa.',
+    switchedToFemale: 'Switched to Female View (Seoa). Showing male members & shared room with Minjun.'
   },
   vi: {
     desktopIssue: 'TT.SO · AI + GLOBAL CHAT ENGINE v5.0',
@@ -270,7 +290,17 @@ export const UI_DICT = {
     blindMatching: 'AI đang ghép đôi...',
     settingsTitle: 'Cài đặt',
     closeLabel: 'Đóng',
-    backLabel: 'Quay lại'
+    backLabel: 'Quay lại',
+    perspectiveLabel: 'Chuyển góc nhìn · Kiểm thử 2 chiều',
+    maleView: 'Góc nhìn Nam (Minjun)',
+    femaleView: 'Góc nhìn Nữ (Seoa)',
+    maleShort: 'Nam',
+    femaleShort: 'Nữ',
+    openCounterpartTab: 'Mở góc nhìn đối phương ở tab mới',
+    mutualVerifyTag: 'Kiểm thử 2 chiều',
+    femaleSafetyBanner: 'Chế độ An toàn Nữ · AI Trust Shield + Làm mờ ảnh bảo vệ riêng tư',
+    switchedToMale: 'Đã chuyển sang góc nhìn Nam (Minjun).',
+    switchedToFemale: 'Đã chuyển sang góc nhìn Nữ (Seoa).'
   },
   ja: {
     desktopIssue: 'TT.SO · AI + GLOBAL CHAT ENGINE v5.0',
@@ -352,7 +382,17 @@ export const UI_DICT = {
     blindMatching: 'AIマッチング中...',
     settingsTitle: '設定',
     closeLabel: '閉じる',
-    backLabel: '戻る'
+    backLabel: '戻る',
+    perspectiveLabel: '視点切替・相互検証',
+    maleView: '男性ビュー (ミンジュン)',
+    femaleView: '女性ビュー (ソア)',
+    maleShort: '男性',
+    femaleShort: '女性',
+    openCounterpartTab: '相手ビューを別タブで開く',
+    mutualVerifyTag: '相互検証',
+    femaleSafetyBanner: '女性安心ラウンジ · AI Trust Shield + 4往復前の写真ぼかし保護が有効',
+    switchedToMale: '男性ビュー(ミンジュン)に切り替えました。',
+    switchedToFemale: '女性ビュー(ソア)に切り替えました。'
   },
   zh: {
     desktopIssue: 'TT.SO · AI + GLOBAL CHAT ENGINE v5.0',
@@ -434,7 +474,17 @@ export const UI_DICT = {
     blindMatching: 'AI 匹配中...',
     settingsTitle: '设置',
     closeLabel: '关闭',
-    backLabel: '返回'
+    backLabel: '返回',
+    perspectiveLabel: '视角切换 · 双向验证',
+    maleView: '男性视角 (民俊)',
+    femaleView: '女性视角 (瑞雅)',
+    maleShort: '男性',
+    femaleShort: '女性',
+    openCounterpartTab: '新标签打开对方视角',
+    mutualVerifyTag: '双向验证',
+    femaleSafetyBanner: '女性安心模式 · AI 安全护盾 + 4 轮对话前头像模糊保护已开启',
+    switchedToMale: '已切换为男性视角（民俊）。',
+    switchedToFemale: '已切换为女性视角（瑞雅）。'
   }
 };
 
