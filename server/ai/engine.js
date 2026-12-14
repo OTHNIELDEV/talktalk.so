@@ -37,24 +37,36 @@ export function detectLanguage(text = '') {
 async function callGeminiText(systemPrompt, userPrompt) {
   if (!config.geminiApiKey) return null;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 10000);
   try {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       config.geminiModel
-    )}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+    )}:generateContent`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': config.geminiApiKey
+      },
       signal: controller.signal,
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { temperature: 0.5, maxOutputTokens: 200 }
+        generationConfig: {
+          temperature: 0.5,
+          maxOutputTokens: 300,
+          thinkingConfig: { thinkingBudget: 0 }
+        }
       })
     });
     if (!res.ok) return null;
     const json = await res.json();
-    const text = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    const parts = json?.candidates?.[0]?.content?.parts || [];
+    const text = parts
+      .filter((p) => typeof p?.text === 'string' && !p.thought)
+      .map((p) => p.text)
+      .join('')
+      .trim();
     return text || null;
   } catch {
     return null;
