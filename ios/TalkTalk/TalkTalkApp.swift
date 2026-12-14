@@ -89,8 +89,13 @@ struct TalkTalkWebView: UIViewRepresentable {
         webView.scrollView.refreshControl = refresh
         context.coordinator.webView = webView
 
-        let req = URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 20)
-        webView.load(req)
+        let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        WKWebsiteDataStore.default().removeData(
+            ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeServiceWorkerRegistrations],
+            modifiedSince: Date(timeIntervalSince1970: 0)
+        ) {
+            webView.load(req)
+        }
         return webView
     }
 
