@@ -60,10 +60,10 @@ async function invokeGeminiModel(model, systemPrompt, userPrompt) {
       model
     )}:generateContent`;
     const generationConfig = {
-      temperature: 0.5,
-      maxOutputTokens: 300
+      temperature: 0.45,
+      maxOutputTokens: 1024
     };
-    if (model.startsWith('gemini-2.5')) {
+    if (model.startsWith('gemini-2.5') || model === 'gemini-flash-latest') {
       generationConfig.thinkingConfig = { thinkingBudget: 0 };
     }
     const res = await fetch(url, {
