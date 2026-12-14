@@ -9,18 +9,25 @@ const fallbackDevSecret = crypto
   .update(`ttso-local-dev-${process.cwd()}`)
   .digest('hex');
 
+function cleanEnv(val = '') {
+  return String(val || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .trim();
+}
+
 export const config = {
   isProd,
   port: Number(process.env.PORT || 4174),
-  tokenSecret: process.env.TT_TOKEN_SECRET || fallbackDevSecret,
+  tokenSecret: cleanEnv(process.env.TT_TOKEN_SECRET) || fallbackDevSecret,
   sessionTtlMs: 7 * 24 * 60 * 60 * 1000, // 7 days
   cookieName: 'tt_session',
-  geminiApiKey: process.env.GEMINI_API_KEY || '',
-  geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-  supabaseUrl: process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '',
-  supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
-  bridgeSecret: process.env.TT_BRIDGE_SECRET || '',
-  sqlitePath: process.env.TT_SQLITE_PATH || 'server/data/ttso.db',
+  geminiApiKey: cleanEnv(process.env.GEMINI_API_KEY),
+  geminiModel: cleanEnv(process.env.GEMINI_MODEL) || 'gemini-2.5-flash',
+  supabaseUrl: cleanEnv(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL),
+  supabaseServiceKey: cleanEnv(process.env.SUPABASE_SERVICE_ROLE_KEY),
+  bridgeSecret: cleanEnv(process.env.TT_BRIDGE_SECRET),
+  sqlitePath: cleanEnv(process.env.TT_SQLITE_PATH) || 'server/data/ttso.db',
   allowedOrigins: (process.env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())

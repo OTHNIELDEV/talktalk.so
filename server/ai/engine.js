@@ -34,14 +34,34 @@ export function detectLanguage(text = '') {
   return 'en';
 }
 
-async function callGeminiText(systemPrompt, userPrompt) {
-  if (!config.geminiApiKey) return null;
+let lastGeminiDiag = {
+  ok: null,
+  model: config.geminiModel,
+  httpStatus: null,
+  errorCode: null
+};
+
+export function getAiDiagnostics() {
+  return {
+    configured: Boolean(config.geminiApiKey),
+    ...lastGeminiDiag
+  };
+}
+
+async function invokeGeminiModel(model, systemPrompt, userPrompt) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  const timeout = setTimeout(() => controller.abort(), 9000);
   try {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      config.geminiModel
+      model
     )}:generateContent`;
+    const generationConfig = {
+      temperature: 0.5,
+      maxOutputTokens: 300
+    };
+    if (model.startsWith('gemini-2.5')) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
     const res = await fetch(url, {
       method: 'POST',
       headers: {
@@ -52,14 +72,25 @@ async function callGeminiText(systemPrompt, userPrompt) {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.5,
-          maxOutputTokens: 300,
-          thinkingConfig: { thinkingBudget: 0 }
-        }
+        generationConfig
       })
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      let errReason = `HTTP_${res.status}`;
+      try {
+        const errJson = await res.json();
+        const reason =
+          errJson?.error?.details?.[0]?.reason ||
+          errJson?.error?.status ||
+          errJson?.error?.message?.slice(0, 80);
+        if (reason) errReason = String(reason);
+      } catch {
+        // ignore body parse failure
+      }
+      lastGeminiDiag = { ok: false, model, httpStatus: res.status, errorCode: errReason };
+      console.warn('[tt.so gemini]', model, res.status, errReason);
+      return { text: null, retryable: res.status === 404 || res.status === 429 || res.status >= 500 };
+    }
     const json = await res.json();
     const parts = json?.candidates?.[0]?.content?.parts || [];
     const text = parts
@@ -67,12 +98,31 @@ async function callGeminiText(systemPrompt, userPrompt) {
       .map((p) => p.text)
       .join('')
       .trim();
-    return text || null;
-  } catch {
-    return null;
+    if (text) {
+      lastGeminiDiag = { ok: true, model, httpStatus: 200, errorCode: null };
+      return { text, retryable: false };
+    }
+    lastGeminiDiag = { ok: false, model, httpStatus: 200, errorCode: 'EMPTY_CANDIDATE' };
+    return { text: null, retryable: true };
+  } catch (err) {
+    const code = err?.name === 'AbortError' ? 'TIMEOUT' : err?.name || 'FETCH_ERROR';
+    lastGeminiDiag = { ok: false, model, httpStatus: null, errorCode: code };
+    console.warn('[tt.so gemini]', model, code);
+    return { text: null, retryable: true };
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function callGeminiText(systemPrompt, userPrompt) {
+  if (!config.geminiApiKey) return null;
+  const models = [...new Set([config.geminiModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'])];
+  for (const model of models) {
+    const result = await invokeGeminiModel(model, systemPrompt, userPrompt);
+    if (result.text) return result.text;
+    if (!result.retryable) break;
+  }
+  return null;
 }
 
 export function getAiMode() {
@@ -170,7 +220,8 @@ export async function generateWingmanReply({ me, partner, messages = [], tone = 
     text:
       preset ||
       '안녕하세요! 프로필 분위기가 따뜻해서 먼저 인사드려요. 오늘 하루는 어떠셨나요?',
-    source: 'local-contextual'
+    source: 'local-contextual',
+    ...(config.geminiApiKey && lastGeminiDiag.errorCode ? { fallbackReason: lastGeminiDiag.errorCode } : {})
   };
 }
 
@@ -293,7 +344,8 @@ export async function translateWithNuance({ text, partner, targetLang = 'ko', so
       sourceLang: detected,
       targetLang: effectiveTarget,
       pair,
-      source: 'local-contextual'
+      source: 'local-contextual',
+      ...(config.geminiApiKey && lastGeminiDiag.errorCode ? { fallbackReason: lastGeminiDiag.errorCode } : {})
     };
   }
 
@@ -309,7 +361,8 @@ export async function translateWithNuance({ text, partner, targetLang = 'ko', so
     sourceLang: detected,
     targetLang: effectiveTarget,
     pair,
-    source: 'local-contextual'
+    source: 'local-contextual',
+    ...(config.geminiApiKey && lastGeminiDiag.errorCode ? { fallbackReason: lastGeminiDiag.errorCode } : {})
   };
 }
 

@@ -33,6 +33,7 @@ import { analyzeMessageSafety } from './security/pii.js';
 import {
   detectLanguage,
   generateWingmanReply,
+  getAiDiagnostics,
   getAiMode,
   getBlindHostState,
   inferUserNativeLang,
@@ -105,6 +106,7 @@ export function createExpressApp(repo, { getWsHub } = {}) {
       short: 'tt.so',
       dbEngine: repo.engineType,
       aiMode: getAiMode(),
+      aiStatus: getAiDiagnostics(),
       security: {
         scryptAuth: true,
         httpOnlyCookie: true,
